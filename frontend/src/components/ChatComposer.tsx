@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowUp, FileText, Folder, Loader2, Mic, Plus, Sparkles, Square, X } from 'lucide-react'
 import { decodeVoice } from '../lib/decodeVoice'
 import { useApi } from '../lib/auth'
+import { withWakeUp } from '../lib/wakeUp'
 import { useAnalysisLoading } from './analysisLoadingContext'
 import type { ClientInput, Project } from '../types/api'
 
@@ -47,16 +48,24 @@ async function convertViaBackend(file: File, sourceType: 'document' | 'voice' | 
   formData.append('file', file)
   formData.append('source_type', sourceType)
 
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}/api/v1/inputs/convert`, {
-      method: 'POST',
-      credentials: 'include',
-      body: formData,
-    })
-  } catch {
-    throw new Error('Cannot reach the BriefReady API to process this input. Check that the backend is running.')
-  }
+  const response = await withWakeUp(async () => {
+    let res: Response
+    try {
+      res = await fetch(`${API_BASE_URL}/api/v1/inputs/convert`, {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      })
+    } catch {
+      throw new Error('Cannot reach the BriefReady API to process this input. Check that the backend is running.')
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      const err = new Error(`Could not process ${file.name} (${res.status})`) as Error & { status: number }
+      err.status = res.status
+      throw err
+    }
+    return res
+  })
 
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
