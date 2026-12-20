@@ -35,6 +35,7 @@ import type {
 import type { BriefReadyApi } from './api'
 import type { ProjectVersionDetail } from '../types/projectVersions'
 import { readAnalysisStream } from './analysisStream'
+import { withWakeUp } from './wakeUp'
 
 export const DEMO_STORAGE_KEY = 'briefready:demo:v1'
 const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
@@ -220,16 +221,24 @@ async function runStatelessAnalysis(input: ClientInput, runId: string, projectCo
     if (input.text === sample.input.text && input.project_type === sample.input.project_type)
       return { ...structuredClone(sample) as AnalysisResponse, analysis_id: runId, input }
   }
-  let response: Response
-  try {
-    response = await fetch(`${baseUrl}/api/v1/analyze/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(projectContext ? { input, project_context: projectContext } satisfies StatelessAnalysisRequest : input),
-    })
-  } catch {
-    throw new Error('Cannot reach the BriefReady API. Check that the backend is running.')
-  }
+  const response = await withWakeUp(async () => {
+    let res: Response
+    try {
+      res = await fetch(`${baseUrl}/api/v1/analyze/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(projectContext ? { input, project_context: projectContext } satisfies StatelessAnalysisRequest : input),
+      })
+    } catch {
+      throw new Error('Cannot reach the BriefReady API. Check that the backend is running.')
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      const err = new Error(`Analysis failed (${res.status})`) as Error & { status: number }
+      err.status = res.status
+      throw err
+    }
+    return res
+  })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
     throw new Error(body?.error?.message || `Analysis failed (${response.status})`)
