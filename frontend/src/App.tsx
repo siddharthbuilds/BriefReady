@@ -15,6 +15,7 @@ import { UnderTheHoodPage } from './routes/UnderTheHoodPage'
 import { NewChatPage } from './routes/NewChatPage'
 import { LibraryPage } from './routes/LibraryPage'
 import { AnalysisLoadingProvider } from './components/AnalysisLoading'
+import { WakeUpOverlay } from './components/WakeUpOverlay'
 import { useAuth } from './lib/auth'
 
 function RouteFallback() {
@@ -70,6 +71,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <WakeUpOverlay />
     </AnalysisLoadingProvider>
   )
 }
