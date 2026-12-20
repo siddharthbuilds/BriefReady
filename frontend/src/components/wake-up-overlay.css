@@ -1,0 +1,203 @@
+.wakeup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.wakeup-backdrop {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(246, 244, 255, 0.92), rgba(237, 233, 254, 0.92));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.wakeup-card {
+  position: relative;
+  width: min(440px, 100%);
+  background: #ffffff;
+  border-radius: 20px;
+  box-shadow: 0 20px 48px -24px rgba(79, 70, 229, 0.35), 0 1px 0 rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(139, 92, 246, 0.14);
+  padding: 32px 28px 24px;
+  text-align: center;
+  color: #1f2937;
+}
+
+.wakeup-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: transparent;
+  border: 0;
+  color: #64748b;
+  cursor: pointer;
+}
+.wakeup-close:hover { background: #f1f5f9; color: #1f2937; }
+.wakeup-close:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
+
+.wakeup-illustration {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  margin: 4px auto 18px;
+}
+
+.wakeup-illo-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 24px;
+  background: linear-gradient(135deg, #ede9fe, #ddd6fe);
+  color: #6d28d9;
+  box-shadow: inset 0 0 0 1px rgba(139, 92, 246, 0.2);
+  animation: wakeup-breathe 2.4s ease-in-out infinite;
+}
+
+.wakeup-illo-pulse {
+  position: absolute;
+  inset: -6px;
+  border-radius: 28px;
+  border: 2px solid rgba(139, 92, 246, 0.35);
+  animation: wakeup-pulse 2.4s ease-out infinite;
+}
+
+@keyframes wakeup-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+@keyframes wakeup-pulse {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  70% { transform: scale(1.15); opacity: 0; }
+  100% { transform: scale(1.15); opacity: 0; }
+}
+
+.wakeup-title {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #0f172a;
+}
+
+.wakeup-body {
+  margin: 0 0 20px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.wakeup-track {
+  position: relative;
+  height: 4px;
+  width: 100%;
+  background: #f1f5f9;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.wakeup-track-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, #8b5cf6, transparent);
+  animation: wakeup-slide 1.8s ease-in-out infinite;
+}
+
+@keyframes wakeup-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+
+.wakeup-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #6d28d9;
+  margin-bottom: 20px;
+}
+
+.wakeup-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8b5cf6;
+  animation: wakeup-dot 1.2s ease-in-out infinite;
+}
+
+.wakeup-elapsed { color: #94a3b8; }
+
+@keyframes wakeup-dot {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.wakeup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.wakeup-retry,
+.wakeup-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  border: 0;
+  transition: background 120ms, color 120ms;
+}
+
+.wakeup-retry {
+  background: #8b5cf6;
+  color: #ffffff;
+}
+.wakeup-retry:hover { background: #7c3aed; }
+
+.wakeup-dismiss {
+  background: transparent;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+.wakeup-dismiss:hover { background: #f8fafc; color: #1f2937; }
+
+.wakeup-retry:focus-visible,
+.wakeup-dismiss:focus-visible {
+  outline: 2px solid #8b5cf6;
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .wakeup-card { padding: 24px 18px 18px; border-radius: 16px; }
+  .wakeup-title { font-size: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wakeup-illo-icon,
+  .wakeup-illo-pulse,
+  .wakeup-track-fill,
+  .wakeup-status-dot {
+    animation: none;
+  }
+  .wakeup-track-fill { width: 100%; opacity: 0.4; }
+}
