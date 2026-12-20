@@ -1,6 +1,7 @@
 import { demoStore } from './demoStore'
 import { isAnswered, isChoiceAnswer } from './clarificationValidation'
 import { ApiHttpError } from './api'
+import { withWakeUp } from './wakeUp'
 import type {
   ApplicationStatusResponse,
   ApplyPreviewRequest,
@@ -52,10 +53,10 @@ function parseErrorBody(body: unknown, status: number): { message: string; code?
   return { message: `Request failed (${status})` }
 }
 
-async function privateRequest<T>(
+async function doPrivateRequest<T>(
   routePath: string,
-  init?: RequestInit,
-  onUnauthorized?: () => void,
+  init: RequestInit | undefined,
+  onUnauthorized: (() => void) | undefined,
 ): Promise<T> {
   let response: Response
   try {
@@ -82,9 +83,17 @@ async function privateRequest<T>(
   return response.json() as Promise<T>
 }
 
-async function publicRequest<T>(
+function privateRequest<T>(
   routePath: string,
   init?: RequestInit,
+  onUnauthorized?: () => void,
+): Promise<T> {
+  return withWakeUp(() => doPrivateRequest<T>(routePath, init, onUnauthorized))
+}
+
+async function doPublicRequest<T>(
+  routePath: string,
+  init: RequestInit | undefined,
 ): Promise<T> {
   let response: Response
   try {
@@ -107,6 +116,13 @@ async function publicRequest<T>(
     return undefined as T
   }
   return response.json() as Promise<T>
+}
+
+function publicRequest<T>(
+  routePath: string,
+  init?: RequestInit,
+): Promise<T> {
+  return withWakeUp(() => doPublicRequest<T>(routePath, init))
 }
 
 export interface ClarificationFormApi {
