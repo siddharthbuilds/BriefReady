@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, FileText, GitBranch, Link2, MapPin, MessageSquareText, Mic, Plus, Sparkles, TriangleAlert, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { authApi } from '../lib/api'
-import { activeRelease, featureDestination, readReleaseProgress, releaseStorageKey, writeReleaseProgress, type ProductFeature } from '../lib/productUpdates'
+import { activeRelease, featureDestination, readReleaseProgress, releaseStorageKey, writeReleaseProgress, type DescriptionSegment, type ProductFeature } from '../lib/productUpdates'
 import { Modal } from './Modal'
 import './product-updates.css'
 
@@ -95,17 +95,23 @@ function ReleaseExperience({ identity, serverSeen, triggerRef, autoOpen }: { ide
         <div className="updates-step-meta"><span>PRODUCT UPDATES</span><span aria-live="polite" aria-atomic="true">{step + 1} of {release.features.length}: {feature.title}</span></div>
         <div className="updates-slide" key={feature.id}>
           <FeaturePreview kind={feature.preview} />
-          <div className="updates-feature-copy"><h3>{feature.title}</h3><p>{feature.description}</p><p className="updates-location"><MapPin size={15} /><span>{feature.locationLabel}</span></p><button type="button" className="updates-explore" onClick={() => explore(feature)}>{feature.actionLabel}<ArrowRight size={15} /></button></div>
+          <div className="updates-feature-copy"><h3>{feature.title}</h3><p>{renderSegments(feature.description)}</p><p className="updates-location"><MapPin size={15} /><span>{feature.locationLabel}</span></p><button type="button" className="updates-explore" onClick={() => explore(feature)}>{feature.actionLabel}<ArrowRight size={15} /></button></div>
         </div>
         <footer className="updates-footer"><div className="updates-progress" aria-label="Walkthrough steps">{release.features.map((item, index) => <button type="button" key={item.id} aria-label={`Step ${index + 1}: ${item.title}`} aria-current={index === step ? 'step' : undefined} onClick={() => changeStep(index)}><span className={index === step ? 'current' : index < step ? 'complete' : ''} /></button>)}</div><div className="updates-controls"><button type="button" className="updates-secondary" onClick={() => changeStep(step - 1)} disabled={step === 0}><ArrowLeft size={15} />Back</button>{step === release.features.length - 1 ? <button type="button" className="updates-primary" onClick={close}>Got it<Check size={16} /></button> : <button type="button" className="updates-primary" onClick={() => changeStep(step + 1)}>Next<ArrowRight size={16} /></button>}</div></footer>
       </> : <>
-        <div className="updates-overview-intro"><span className="updates-latest">Latest release</span><p>A smoother start. Clearer answers. A full picture of what changed.</p></div>
-        <div className="updates-cards">{release.features.map((item) => <article key={item.id}><FeaturePreview kind={item.preview} compact /><h3>{item.title}</h3><p>{item.description}</p><p className="updates-location"><MapPin size={14} /><span>{item.locationLabel}</span></p><button type="button" className="updates-explore" onClick={() => explore(item)}>{item.actionLabel}<ArrowRight size={14} /></button></article>)}</div>
+        <div className="updates-overview-intro"><span className="updates-latest">Latest release</span><p>{renderSegments(release.introSegments)}</p></div>
+        <div className="updates-cards">{release.features.map((item) => <article key={item.id}><FeaturePreview kind={item.preview} compact /><h3>{item.title}</h3><p>{renderSegments(item.description)}</p><p className="updates-location"><MapPin size={14} /><span>{item.locationLabel}</span></p><button type="button" className="updates-explore" onClick={() => explore(item)}>{item.actionLabel}<ArrowRight size={14} /></button></article>)}</div>
         <footer className="updates-footer"><span className="updates-footnote">Made for your next clear brief.</span><button type="button" className="updates-primary" onClick={() => { changeStep(0); setMode('walkthrough') }}>View walkthrough<ArrowRight size={16} /></button></footer>
       </>}
     </Modal>
     {hint && <aside className="updates-hint" role="status"><MapPin size={19} /><div><strong>Where to find it</strong><p>{hint}</p></div><button type="button" aria-label="Dismiss feature hint" onClick={() => setHint('')}><X size={17} /></button></aside>}
   </>
+}
+
+function renderSegments(segments: DescriptionSegment[]) {
+  return segments.map((segment, index) => typeof segment === 'string'
+    ? <span key={index}>{segment}</span>
+    : <strong key={index} className="updates-highlight">{segment.highlight}</strong>)
 }
 
 function FeaturePreview({ kind, compact = false }: { kind: ProductFeature['preview']; compact?: boolean }) {

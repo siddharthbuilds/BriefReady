@@ -1,8 +1,10 @@
+export type DescriptionSegment = string | { highlight: string }
+
 export type ProductFeature = {
   id: string
   preview: 'inputs' | 'clarifications' | 'versions'
   title: string
-  description: string
+  description: DescriptionSegment[]
   locationLabel: string
   actionLabel: string
   route: string
@@ -11,33 +13,43 @@ export type ProductFeature = {
 export type ProductUpdate = {
   id: string
   title: string
+  introSegments: DescriptionSegment[]
   publishedAt: string
   features: ProductFeature[]
 }
 
 export const productUpdates: ProductUpdate[] = [{
   id: 'briefready-update-2026-12-v1',
-  title: 'Meet the latest BriefReady updates',
+  title: 'From first input to a clearer brief',
+  introSegments: [
+    'Start with ', { highlight: 'what you have' }, '. Ask clients ', { highlight: "what's missing" }, '. See ', { highlight: 'what changed' }, '.',
+  ],
   publishedAt: '2026-12-19',
   features: [
     {
       id: 'multiple-inputs', preview: 'inputs',
-      title: 'One Brief, More Ways to Start',
-      description: 'Start with PDF, Word, text, Markdown or CSV files, paste your requirements, or record a voice note. BriefReady brings supported inputs into a common format for analysis.',
+      title: 'Start with what you have',
+      description: [
+        'Bring files, pasted requirements, or a voice note into ', { highlight: 'one brief' }, '. Supported files include PDF, Word, text, Markdown, and CSV.',
+      ],
       locationLabel: 'Workspace → New → New Chat → Attach files or Record voice note',
       actionLabel: 'Explore Input Options', route: '/app/new',
     },
     {
       id: 'client-clarifications', preview: 'clarifications',
-      title: 'Collect Client Clarifications Easily',
-      description: 'Turn unanswered requirement questions into a shareable client form. Collect responses through its link and review them to resolve unclear requirements. Sign in and save your analysis to a project to create a form.',
+      title: 'Get answers from clients',
+      description: [
+        'Turn unanswered requirements into a ', { highlight: 'shareable client form' }, ', then review responses in your analysis. Creating a form requires a signed-in account and a saved project analysis.',
+      ],
       locationLabel: 'Project analysis → Suggested Questions → Create clarification form',
       actionLabel: 'View Clarification Features', route: '/app/projects',
     },
     {
       id: 'version-tracker', preview: 'versions',
-      title: 'Track Changes Across Brief Versions',
-      description: 'Review how project requirements evolve, compare two recorded versions, and inspect additions, modifications and contradictions in the comparison graph.',
+      title: 'See how the brief changed',
+      description: [
+        'Compare two recorded versions to ', { highlight: 'see what changed' }, ': additions, modifications, and contradictions in the comparison graph.',
+      ],
       locationLabel: 'Projects → Select a project → Version History',
       actionLabel: 'Explore Version Tracker', route: '/app/projects',
     },

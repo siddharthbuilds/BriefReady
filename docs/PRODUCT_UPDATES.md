@@ -4,7 +4,7 @@ The release experience lives in `frontend/src/components/ProductUpdates.tsx`, wi
 
 ## Entry points and behavior
 
-- The top bar includes **What's New** (a Sparkles icon on narrow screens). The profile menu includes the same entry for both guests and accounts. The notification bell retains its existing purpose.
+- The top bar is the sole manual entry point for **What's New** (a Sparkles icon-only button on narrow screens). The profile menu contains only account items and no longer reopens the release panel. The notification bell retains its existing purpose.
 - An unacknowledged release opens its three-step walkthrough after authentication settles and the intro splash finishes. Automatic opening is limited to workspace pages; manual opening also works on About and Under the Hood.
 - Next, Back and step indicators navigate without leaving the page. Closing, Escape, backdrop dismissal, Got it, or an Explore action acknowledge the release. The manual entry opens the latest release panel with date, feature cards, locations and a View walkthrough action.
 - Unfinished steps are saved when changed. Replaying an acknowledged release never resets its acknowledgement.

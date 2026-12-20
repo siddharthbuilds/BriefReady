@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, Bell, ChevronDown, Folder, House, Info, LogOut, Menu, MessageCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Settings, Sparkles, UserRound, X, Wrench } from 'lucide-react'
+import { ArrowRight, Bell, ChevronDown, Folder, House, Info, LogOut, Menu, MessageCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Settings, UserRound, X, Wrench } from 'lucide-react'
 import { BrandMark } from '../components/BrandMark'
 import { FloatingMenu } from '../components/FloatingMenu'
 import { Modal } from '../components/Modal'
@@ -115,7 +115,7 @@ export function AppLayout() {
         </div>
         <div className="br-dropdown-anchor" ref={profileRef}>
           <button type="button" className="br-avatar" aria-label="Profile" aria-expanded={menu === 'profile'} onClick={() => setMenu(menu === 'profile' ? null : 'profile')}>{authState.kind === 'user' ? initials : <UserRound size={19} />}</button>
-          {menu === 'profile' && <div className="br-dropdown br-profile"><button type="button" onClick={() => { setMenu(null); updatesTrigger.current?.focus(); updatesTrigger.current?.click() }}><Sparkles size={16} />What's New</button>{authState.kind === 'user' && <><div className="br-profile-summary"><span className="br-avatar">{initials}</span><span><b title={userName}>{userName}</b><small title={authState.user.email}>{authState.user.email}</small></span></div><Link to="/app/settings"><Settings size={16} />Settings</Link><button type="button" onClick={() => void signOut()}><LogOut size={16} />Sign out</button></>}</div>}
+          {menu === 'profile' && <div className="br-dropdown br-profile">{authState.kind === 'user' && <><div className="br-profile-summary"><span className="br-avatar">{initials}</span><span><b title={userName}>{userName}</b><small title={authState.user.email}>{authState.user.email}</small></span></div><Link to="/app/settings"><Settings size={16} />Settings</Link><button type="button" onClick={() => void signOut()}><LogOut size={16} />Sign out</button></>}</div>}
         </div>
       </div>
     </header>
