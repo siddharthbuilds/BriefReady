@@ -1,8 +1,8 @@
 // Render wake-up coordinator.
-// Shows a single overlay when the FastAPI backend is cold starting.
-// Wraps backend-dependent operations so that when a request fails with a
-// cold-start-shaped error, we poll /api/v1/health until the service is
-// available and then run the queued action once.
+// Shows a single overlay when a backend call is slow (Render typically
+// holds the request open while the service cold-starts) or when a call
+// fails with a cold-start-shaped error. In the error case we poll
+// /api/v1/health and retry the queued action once it recovers.
 
 export const WAKE_UP_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
@@ -23,10 +23,11 @@ export interface WakeUpState {
 
 type Listener = (state: WakeUpState) => void
 
-const SLOW_THRESHOLD_MS = 60_000
+const SLOW_RESPONSE_THRESHOLD_MS = 2_500  // show overlay if a call hasn't replied this fast
+const SLOW_COPY_THRESHOLD_MS = 60_000     // switch to "taking longer than usual" copy
 const POLL_INTERVAL_MS = 3_000
 const HEALTH_TIMEOUT_MS = 8_000
-const FAILED_AFTER_ATTEMPTS = 60 // ~3 minutes before offering manual retry
+const FAILED_AFTER_ATTEMPTS = 60          // ~3 min before offering manual retry
 
 let state: WakeUpState = {
   visible: false,
@@ -38,8 +39,10 @@ const listeners = new Set<Listener>()
 let waiters: Array<() => void> = []
 let rejecters: Array<(reason: unknown) => void> = []
 let poller: ReturnType<typeof setTimeout> | null = null
-let slowTimer: ReturnType<typeof setTimeout> | null = null
+let slowCopyTimer: ReturnType<typeof setTimeout> | null = null
+let inflight = 0
 let knownHealthy = false
+let pollingHealth = false
 
 function emit() {
   for (const l of listeners) l(state)
@@ -62,15 +65,16 @@ export function getWakeUpState(): WakeUpState {
   return state
 }
 
-function clearTimers() {
+function clearPollers() {
   if (poller) {
     clearTimeout(poller)
     poller = null
   }
-  if (slowTimer) {
-    clearTimeout(slowTimer)
-    slowTimer = null
+  if (slowCopyTimer) {
+    clearTimeout(slowCopyTimer)
+    slowCopyTimer = null
   }
+  pollingHealth = false
 }
 
 async function healthCheck(): Promise<boolean> {
@@ -108,7 +112,7 @@ function rejectWaiters(reason: unknown) {
 }
 
 async function pollLoop() {
-  if (state.status !== 'waking' && state.status !== 'slow' && state.status !== 'failed') return
+  if (!pollingHealth) return
   const online = typeof navigator === 'undefined' ? true : navigator.onLine
   if (!online) {
     setState({ status: 'offline', attempts: state.attempts + 1 })
@@ -116,9 +120,10 @@ async function pollLoop() {
     return
   }
   const ok = await healthCheck()
+  if (!pollingHealth) return
   if (ok) {
     knownHealthy = true
-    clearTimers()
+    clearPollers()
     setState({ visible: false, status: 'idle', startedAt: null, attempts: 0 })
     resolveWaiters()
     return
@@ -126,7 +131,7 @@ async function pollLoop() {
   const attempts = state.attempts + 1
   let nextStatus: WakeUpStatus = state.status
   if (attempts >= FAILED_AFTER_ATTEMPTS) nextStatus = 'failed'
-  else if (state.startedAt && performance.now() - state.startedAt >= SLOW_THRESHOLD_MS) nextStatus = 'slow'
+  else if (state.startedAt && performance.now() - state.startedAt >= SLOW_COPY_THRESHOLD_MS) nextStatus = 'slow'
   else nextStatus = 'waking'
   setState({ attempts, status: nextStatus })
   if (nextStatus !== 'failed') {
@@ -134,37 +139,48 @@ async function pollLoop() {
   }
 }
 
-function startWaking() {
-  knownHealthy = false
-  if (state.visible && state.status !== 'idle') return
-  clearTimers()
+function ensureOverlayVisible() {
+  if (state.visible) return
   setState({ visible: true, status: 'waking', startedAt: performance.now(), attempts: 0 })
-  slowTimer = setTimeout(() => {
-    if (state.status === 'waking') setState({ status: 'slow' })
-  }, SLOW_THRESHOLD_MS)
+  if (slowCopyTimer) clearTimeout(slowCopyTimer)
+  slowCopyTimer = setTimeout(() => {
+    if (state.visible && (state.status === 'waking' || state.status === 'slow')) {
+      setState({ status: 'slow' })
+    }
+  }, SLOW_COPY_THRESHOLD_MS)
+}
+
+function hideOverlayIfQuiet() {
+  if (inflight > 0 || pollingHealth) return
+  if (!state.visible) return
+  clearPollers()
+  setState({ visible: false, status: 'idle', startedAt: null, attempts: 0 })
+}
+
+function startHealthPolling() {
+  if (pollingHealth) return
+  pollingHealth = true
+  ensureOverlayVisible()
   poller = setTimeout(pollLoop, 0)
 }
 
-// User dismissed. Cancel pending queued actions; don't mark backend healthy.
 export function closeWakeUp() {
-  clearTimers()
   const err = new Error('Wake-up dismissed by user')
   ;(err as Error & { code?: string }).code = 'WAKE_UP_DISMISSED'
+  clearPollers()
   setState({ visible: false, status: 'idle', startedAt: null, attempts: 0 })
   rejectWaiters(err)
-  // force the next backend call to probe again
   knownHealthy = false
 }
 
-// User clicked "Try again" from failed state.
 export function retryWakeUp() {
   if (state.status !== 'failed' && state.status !== 'offline') return
-  clearTimers()
+  clearPollers()
   setState({ status: 'waking', attempts: 0, startedAt: performance.now() })
-  slowTimer = setTimeout(() => {
-    if (state.status === 'waking') setState({ status: 'slow' })
-  }, SLOW_THRESHOLD_MS)
-  poller = setTimeout(pollLoop, 0)
+  slowCopyTimer = setTimeout(() => {
+    if (state.visible && state.status === 'waking') setState({ status: 'slow' })
+  }, SLOW_COPY_THRESHOLD_MS)
+  startHealthPolling()
 }
 
 function waitForReady(): Promise<void> {
@@ -176,7 +192,7 @@ function waitForReady(): Promise<void> {
 
 export function isColdStartError(err: unknown): boolean {
   if (!err) return false
-  if (err instanceof TypeError) return true // network failure in fetch
+  if (err instanceof TypeError) return true
   const anyErr = err as { name?: string; status?: number; message?: string }
   if (anyErr.name === 'AbortError') return false
   if (typeof anyErr.status === 'number') {
@@ -185,29 +201,48 @@ export function isColdStartError(err: unknown): boolean {
   }
   if (typeof anyErr.message === 'string') {
     const m = anyErr.message.toLowerCase()
-    if (m.includes('cannot reach') || m.includes('unable to connect') || m.includes('failed to fetch') || m.includes('networkerror'))
-      return true
+    if (
+      m.includes('cannot reach') ||
+      m.includes('unable to connect') ||
+      m.includes('failed to fetch') ||
+      m.includes('networkerror') ||
+      m.includes('load failed')
+    ) return true
   }
   return false
 }
 
-// Wraps an async operation. If it throws a cold-start error, show the
-// overlay, poll health, then retry once. If the backend is already known to
-// be cold-starting, wait for health before running at all.
+// Wraps an async backend operation. The overlay appears when the call is
+// slow to respond, and also when it fails with a cold-start error (then we
+// poll /api/v1/health and retry the call once service recovers).
 export async function withWakeUp<T>(op: () => Promise<T>): Promise<T> {
-  if (state.visible && state.status !== 'idle') {
+  // If a cold-start recovery is already in flight, wait for it first.
+  if (pollingHealth) {
     await waitForReady()
-    return op()
   }
+
+  inflight += 1
+  const slowTimer = setTimeout(() => {
+    ensureOverlayVisible()
+  }, SLOW_RESPONSE_THRESHOLD_MS)
+
   try {
     const result = await op()
     knownHealthy = true
+    clearTimeout(slowTimer)
+    inflight -= 1
+    hideOverlayIfQuiet()
     return result
   } catch (err) {
-    if (!isColdStartError(err)) throw err
-    startWaking()
-    await waitForReady()
-    return op()
+    clearTimeout(slowTimer)
+    inflight -= 1
+    if (isColdStartError(err)) {
+      startHealthPolling()
+      await waitForReady()
+      return op()
+    }
+    hideOverlayIfQuiet()
+    throw err
   }
 }
 
