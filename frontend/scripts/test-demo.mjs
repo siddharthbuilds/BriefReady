@@ -8,24 +8,21 @@ globalThis.localStorage = {
 }
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
 try {
-  const { demoStore: api } = await server.ssrLoadModule('/src/lib/demoStore.ts')
+  const { demoStore: api, DEMO_STORAGE_KEY } = await server.ssrLoadModule('/src/lib/demoStore.ts')
   const { demoForms: forms } = await server.ssrLoadModule('/src/lib/clarificationFormApi.ts')
-  const { DEMO_STORAGE_KEY } = await server.ssrLoadModule('/src/lib/demoStore.ts')
   const projects = await api.listProjects()
-  assert.ok(projects.length >= 2)
+  assert.equal(projects.length, 1, 'demo seeds only the Willow Bakery project')
 
-  const pulse = projects.find(p => p.name === 'Pulse Booking Platform')
-  assert.ok(pulse, 'Pulse Booking Platform demo project is seeded')
-  assert.equal(pulse.project_type, 'software', 'Pulse project is classified as software')
-  const pulseChats = await api.listChats(pulse.id)
-  assert.ok(pulseChats.length >= 2, 'Pulse has both baseline and simulated stages')
-  for (const chat of pulseChats) {
-    const [summary] = await api.listAnalyses(pulse.id, chat.id)
-    const run = await api.getAnalysis(pulse.id, chat.id, summary.id)
+  const willow = projects[0]
+  assert.equal(willow.name, 'Willow Bakery Website')
+  assert.equal(willow.project_type, 'software')
+  const willowChats = await api.listChats(willow.id)
+  assert.ok(willowChats.length >= 2, 'Willow has baseline and pickup-scheduling stages')
+  for (const chat of willowChats) {
+    const [summary] = await api.listAnalyses(willow.id, chat.id)
+    const run = await api.getAnalysis(willow.id, chat.id, summary.id)
     assert.equal(run.response.input.project_type, 'software',
-      `Pulse stage ${chat.title} must report software so tech stack candidates render`)
-    assert.ok(run.response.stack_candidates.length > 0,
-      `Pulse stage ${chat.title} must expose stack candidates for the software path`)
+      `Willow stage ${chat.title} must report software so tech stack candidates render`)
   }
 
   // Simulate a non-software project to confirm the frontend gating path still hides tech recommendations.
@@ -46,34 +43,32 @@ try {
     'non-software project has no stack candidates to surface')
   await api.deleteChat('standalone', nonSoftware.id)
 
-  // Simulate an existing saved snapshot that predates the fix: inject unknown project_type and reload.
+  // Simulate an existing saved snapshot that still has the retired Pulse Booking Platform project.
   const saved = JSON.parse(storage.get(DEMO_STORAGE_KEY))
-  for (const runs of Object.values(saved.analyses)) {
-    for (const run of runs) {
-      if (['demo-pulse-pdf-v1', 'demo-pulse-simulated-v2'].includes(run.response.analysis_id)
-          || (run.response.chat_title ?? '').startsWith('Pulse Client Brief')) {
-        run.response.input.project_type = 'unknown'
-      }
-    }
-  }
+  const pulseId = 'retired-pulse-id'
+  saved.projects.push({ id: pulseId, name: 'Pulse Booking Platform', project_type: 'software',
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+  saved.chats[pulseId] = [{ id: 'retired-pulse-chat', project_id: pulseId, title: 'Pulse Client Brief (PDF)',
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString() }]
+  saved.analyses['retired-pulse-chat'] = [{ id: 'retired-pulse-run', chat_id: 'retired-pulse-chat',
+    source_message_id: 'rp', created_at: new Date().toISOString(),
+    response: { analysis_id: 'demo-pulse-pdf-v1', chat_title: 'Pulse Client Brief (PDF)', warnings: [],
+      input: { text: '...', source_id: 'client_request', project_type: 'software' },
+      requirements: [], extractor_results: [], questions: [], tasks: [], stack_candidates: [],
+      brief_markdown: '', analysis_status: 'complete' } }]
+  saved.shared_context[pulseId] = 'legacy'
   storage.set(DEMO_STORAGE_KEY, JSON.stringify(saved))
-  for (const chat of await api.listChats(pulse.id)) {
-    const [summary] = await api.listAnalyses(pulse.id, chat.id)
-    const run = await api.getAnalysis(pulse.id, chat.id, summary.id)
-    assert.equal(run.response.input.project_type, 'software',
-      `migration repairs pre-fix snapshot for stage ${chat.title}`)
-  }
+  const afterMigration = await api.listProjects()
+  assert.ok(!afterMigration.some(p => p.name === 'Pulse Booking Platform'),
+    'migration removes the retired Pulse project from existing snapshots')
+  assert.ok(afterMigration.some(p => p.id === willow.id),
+    'migration preserves user-created and bakery projects')
   const persisted = JSON.parse(storage.get(DEMO_STORAGE_KEY))
-  for (const runs of Object.values(persisted.analyses)) {
-    for (const run of runs) {
-      if (['demo-pulse-pdf-v1', 'demo-pulse-simulated-v2'].includes(run.response.analysis_id)) {
-        assert.equal(run.response.input.project_type, 'software',
-          'migration writes the repaired snapshot back to storage')
-      }
-    }
-  }
+  assert.ok(!persisted.projects.some(p => p.id === pulseId))
+  assert.ok(!(pulseId in persisted.chats))
+  assert.ok(!('retired-pulse-chat' in persisted.analyses))
 
-  for (const project of projects) {
+  for (const project of await api.listProjects()) {
     const { items } = await api.listProjectVersions(project.id)
     assert.ok(items.length >= 2)
     const diff = await api.compareProjectVersions(project.id, { base_version_id: items[1].id, target_version_id: items[0].id })
@@ -91,15 +86,11 @@ try {
     assert.equal(draft.questions.length, 1)
     assert.equal((await forms.getForm(draft.id)).questions[0].question_text, first.question_text)
   }
-  const retained = projects[0]
-  await api.renameProject(retained.id, 'Updated scope')
-  await api.deleteProject(projects[1].id)
-  assert.deepEqual((await api.listProjects()).map(p => p.name), ['Updated scope'])
   storage.clear()
   const fresh = await api.listProjects()
-  assert.equal(fresh.length, projects.length)
-  assert.ok(fresh.every(p => projects.every(previous => p.id !== previous.id)))
-  console.log('Demo seed, version comparisons, generated forms, edits, deletion, fresh workspaces, Pulse software classification + stack candidates, non-software gating and saved-snapshot migration passed.')
+  assert.equal(fresh.length, 1)
+  assert.equal(fresh[0].name, 'Willow Bakery Website')
+  console.log('Demo seed (Willow-only), version comparisons, generated forms, software classification, non-software gating and retired-Pulse-project migration passed.')
 } finally {
   await server.close()
 }

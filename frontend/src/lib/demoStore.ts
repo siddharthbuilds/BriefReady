@@ -19,7 +19,6 @@ import type {
   Project,
   ProjectKnowledge,
 } from '../types/api'
-import pulse from '../../../shared/fixtures/demo-pulse.json'
 import type { AnalysisRun, ProjectRequirementLedger } from '../types/api'
 import { compareVersions } from './compareVersions'
 import type {
@@ -87,10 +86,6 @@ function captureVersion(snapshot: DemoSnapshot, ledger: ProjectRequirementLedger
 function seedWorkspace(): DemoSnapshot {
   const snapshot: DemoSnapshot = { requestTokens: {}, projects: [], chats: {}, analyses: {}, briefs: {}, knowledge: {}, shared_context: {}, versions: {}, ledgers: {} }
   const timestamp = new Date(Date.now() - 7200000).toISOString()
-  const project: Project = { id: newId(), name: pulse.name, description: pulse.description, shared_context: pulse.context, client_name: pulse.client,
-    context_files: pulse.files, project_type: 'software', created_at: timestamp, updated_at: now() }
-  snapshot.projects.push(project)
-  snapshot.shared_context[project.id] = pulse.context
   function addChat(projectId: string | null, title: string, response: AnalysisResponse, created: string) {
     const chat = { id: newId(), project_id: projectId, title, created_at: created, updated_at: created }
     const id = newId()
@@ -99,19 +94,6 @@ function seedWorkspace(): DemoSnapshot {
     snapshot.analyses[chat.id] = [run]
     snapshot.briefs[id] = [{ id: newId(), analysis_run_id: id, version: 1, content: response.brief_markdown, created_at: created }]
     return run
-  }
-  for (const [index, stage] of pulse.stages.entries()) {
-    const response = structuredClone(stage.response) as unknown as AnalysisResponse
-    if (index === 1) {
-      const requirement = { id: 'reminder-timing', stable_id: 'reminder-timing', status: 'unclear' as const, category: 'feature' as const,
-        statement: 'The reminder schedule for bookings made less than 24 hours ahead needs confirmation.', confidence: 1, evidence: [] }
-      response.requirements.push(requirement)
-      response.questions.push({ id: 'late-booking-reminder', question: 'When a booking starts in less than 24 hours, should the customer receive a separate reminder?',
-        priority: 1, requirement_ids: [requirement.id], reason: 'The standard reminder would fall before the booking was created.',
-        ambiguity: 'unclear', blocking: true, suggested_format: 'Specify the cutoff and the message to send.' })
-    }
-    const run = addChat(project.id, stage.title, response, index ? now() : timestamp)
-    capture(snapshot, project.id, run, stage.version)
   }
   const bakeryProject: Project = { id: newId(), name: 'Willow Bakery Website', description: 'Online ordering for Willow Bakery.',
     client_name: 'Willow Bakery', project_type: 'software', created_at: timestamp, updated_at: now(), shared_context: 'Four-page storefront for a neighborhood bakery.' }
@@ -141,7 +123,7 @@ function seedWorkspace(): DemoSnapshot {
   capture(snapshot, bakeryProject.id, revised, 'Pickup scheduling added')
   const standalone = addChat(null, fixture.chat_title, structuredClone(fixture) as AnalysisResponse, timestamp)
 
-  const forms = [snapshot.analyses[snapshot.chats[project.id][0].id][0], initial, standalone].map(run => {
+  const forms = [initial, standalone].map(run => {
     const chat = Object.values(snapshot.chats).flat().find(c => c.id === run.chat_id)!
     const form: FormResponse = { id: newId(), project_id: chat.project_id, chat_id: chat.project_id ? null : chat.id,
       title: chat.title + ' clarifications', description: '', brief_summary: '', status: 'draft', expires_at: null, published_at: null,
@@ -156,30 +138,31 @@ function seedWorkspace(): DemoSnapshot {
   return snapshot
 }
 
-const PULSE_SEEDED_ANALYSIS_IDS = new Set(['demo-pulse-pdf-v1', 'demo-pulse-simulated-v2'])
-
-function migratePulseProjectType(snapshot: DemoSnapshot): boolean {
-  let changed = false
-  for (const runs of Object.values(snapshot.analyses)) {
-    for (const run of runs) {
-      const source = (run.response.input?.source_id ?? '')
-      const isSeededPulse = PULSE_SEEDED_ANALYSIS_IDS.has(run.response.analysis_id)
-        || (source === 'client_request' && typeof run.response.chat_title === 'string'
-            && run.response.chat_title.startsWith('Pulse Client Brief'))
-      if (isSeededPulse && run.response.input.project_type !== 'software') {
-        run.response.input = { ...run.response.input, project_type: 'software' }
-        changed = true
-      }
+function dropRetiredPulseProject(snapshot: DemoSnapshot): boolean {
+  const retired = snapshot.projects.filter(p => p.name === 'Pulse Booking Platform')
+  if (!retired.length) return false
+  const retiredIds = new Set(retired.map(p => p.id))
+  snapshot.projects = snapshot.projects.filter(p => !retiredIds.has(p.id))
+  for (const projectId of retiredIds) {
+    const chats = snapshot.chats[projectId] ?? []
+    for (const chat of chats) {
+      for (const run of snapshot.analyses[chat.id] ?? []) delete snapshot.briefs[run.id]
+      delete snapshot.analyses[chat.id]
     }
+    delete snapshot.chats[projectId]
+    delete snapshot.knowledge[projectId]
+    delete snapshot.shared_context[projectId]
+    delete snapshot.versions[projectId]
+    delete snapshot.ledgers[projectId]
   }
-  return changed
+  return true
 }
 
 function loadSnapshot(): DemoSnapshot {
   const raw = localStorage.getItem(DEMO_STORAGE_KEY)
   if (!raw) return seedWorkspace()
   const snapshot = JSON.parse(raw) as DemoSnapshot
-  if (migratePulseProjectType(snapshot)) saveSnapshot(snapshot)
+  if (dropRetiredPulseProject(snapshot)) saveSnapshot(snapshot)
   return snapshot
 }
 
