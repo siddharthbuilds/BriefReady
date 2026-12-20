@@ -535,8 +535,7 @@ def build_pulse_stages() -> list[dict[str, Any]]:
     s1_resp = AnalysisResponse(
         analysis_id="demo-pulse-pdf-v1",
         chat_title="Pulse Client Brief (PDF)",
-        project_type="software",
-        input=ClientInput(text=PULSE_PDF_TEXT),
+        input=ClientInput(text=PULSE_PDF_TEXT, project_type="software"),
         requirements=s1_reqs,
         extractor_results=[
             ExtractorResult(
@@ -627,8 +626,7 @@ def build_pulse_stages() -> list[dict[str, Any]]:
     s2_resp = AnalysisResponse(
         analysis_id="demo-pulse-simulated-v2",
         chat_title=SIMULATED_UPDATE_TITLE,
-        project_type="software",
-        input=ClientInput(text=SIMULATED_UPDATE_TEXT),
+        input=ClientInput(text=SIMULATED_UPDATE_TEXT, project_type="software"),
         requirements=s2_reqs,
         extractor_results=[
             ExtractorResult(

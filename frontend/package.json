@@ -12,6 +12,7 @@
     "test:version-tracker": "node scripts/test-version-tracker.mjs",
     "test:stream": "node scripts/test-analysis-stream.mjs",
     "test:updates": "node scripts/test-product-updates.mjs",
+    "test:demo": "node scripts/test-demo.mjs",
     "test:real-api": "node scripts/test-real-api.mjs",
     "preview": "vite preview"
   },

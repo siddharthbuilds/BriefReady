@@ -156,9 +156,31 @@ function seedWorkspace(): DemoSnapshot {
   return snapshot
 }
 
+const PULSE_SEEDED_ANALYSIS_IDS = new Set(['demo-pulse-pdf-v1', 'demo-pulse-simulated-v2'])
+
+function migratePulseProjectType(snapshot: DemoSnapshot): boolean {
+  let changed = false
+  for (const runs of Object.values(snapshot.analyses)) {
+    for (const run of runs) {
+      const source = (run.response.input?.source_id ?? '')
+      const isSeededPulse = PULSE_SEEDED_ANALYSIS_IDS.has(run.response.analysis_id)
+        || (source === 'client_request' && typeof run.response.chat_title === 'string'
+            && run.response.chat_title.startsWith('Pulse Client Brief'))
+      if (isSeededPulse && run.response.input.project_type !== 'software') {
+        run.response.input = { ...run.response.input, project_type: 'software' }
+        changed = true
+      }
+    }
+  }
+  return changed
+}
+
 function loadSnapshot(): DemoSnapshot {
   const raw = localStorage.getItem(DEMO_STORAGE_KEY)
-  return raw ? JSON.parse(raw) as DemoSnapshot : seedWorkspace()
+  if (!raw) return seedWorkspace()
+  const snapshot = JSON.parse(raw) as DemoSnapshot
+  if (migratePulseProjectType(snapshot)) saveSnapshot(snapshot)
+  return snapshot
 }
 
 function saveSnapshot(snapshot: DemoSnapshot): void {

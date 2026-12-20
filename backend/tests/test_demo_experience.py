@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import get_settings
 from app.db import Base, get_db
+from app.demo.fixtures import build_pulse_stages
 from app.demo.lifecycle import cleanup_expired_demo_sessions, create_demo_identity
 from app.main import app
 from app.models import DemoSession, Project, Session as AuthSession, User, utc_now
@@ -109,3 +110,17 @@ def test_demo_expiry_and_safe_cleanup_preserves_normal_and_active_users():
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_pulse_demo_stages_classify_as_software_with_stack_candidates():
+    """Both Pulse Booking Platform stages must mark input.project_type as 'software' so WorkspaceOverview surfaces tech stack candidates."""
+    stages = build_pulse_stages()
+    assert len(stages) == 2, "expected baseline PDF + simulated comparison stages"
+    for stage in stages:
+        response = stage["response"]
+        assert response.input.project_type == "software", (
+            f"stage {response.analysis_id} input.project_type must be 'software', got {response.input.project_type!r}"
+        )
+        assert response.stack_candidates, (
+            f"stage {response.analysis_id} must expose tech stack candidates for the software classification"
+        )
