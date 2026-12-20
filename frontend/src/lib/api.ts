@@ -4,6 +4,7 @@ import type { GmailConnectionStatus, GmailEmailDetail, GmailEmailPage, GmailImpo
 import type { ActionBriefResult, ClarificationRankingResult, ClarificationWeights, TechnologyRecommendationResult, TechnologyWeights } from '../types/engines'
 import type { CompareVersionsRequest, ProjectVersionDetail, ProjectVersionHistory, VersionComparison } from '../types/projectVersions'
 import { mockApi } from './mockApi'
+import { withWakeUp } from './wakeUp'
 
 export interface QuickAnalysisResult {
   project_id: string | null
@@ -73,7 +74,7 @@ export class ApiHttpError extends Error {
 
 const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
-async function rawRequest<T>(
+async function doRawRequest<T>(
   routePath: string,
   init?: RequestInit,
   onUnauthorized?: () => void,
@@ -105,6 +106,14 @@ async function rawRequest<T>(
     return undefined as T
   }
   return response.json() as Promise<T>
+}
+
+function rawRequest<T>(
+  routePath: string,
+  init?: RequestInit,
+  onUnauthorized?: () => void,
+): Promise<T> {
+  return withWakeUp(() => doRawRequest<T>(routePath, init, onUnauthorized))
 }
 
 const chatPath = (projectId: string, chatId: string) => `/api/v1/projects/${projectId}/chats/${chatId}`
