@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Modal } from './Modal'
-import { clarificationFormApi } from '../lib/clarificationFormApi'
+import { useWorkspaceForms } from '../lib/auth'
 import { isChoiceAnswer } from '../lib/clarificationValidation'
 import type {
   ApplyPreviewResponse,
@@ -95,6 +95,7 @@ export function ClarificationFormManager({
   onEditDraft,
   onApplied,
 }: Props) {
+  const clarificationFormApi = useWorkspaceForms()
   const isStandalone = source.kind === 'chat'
   const [forms, setForms] = useState<FormSummary[]>([])
   const [loading, setLoading] = useState(false)
@@ -129,7 +130,7 @@ export function ClarificationFormManager({
     } finally {
       setLoading(false)
     }
-  }, [source])
+  }, [source, clarificationFormApi])
 
   useEffect(() => {
     if (!open) return

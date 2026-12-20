@@ -1,8 +1,4 @@
-"""Authentication, logout, current user, and guest migration routes."""
-
-from datetime import date, datetime, timezone
-import logging
-from typing import Any, Literal
+"""Authentication and account session routes."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -13,31 +9,15 @@ from app.auth import (
     check_rate_limit,
     clear_session_cookie,
     create_session,
-    current_user_optional,
     current_user_required,
     hash_password,
     set_session_cookie,
     verify_dummy_password,
     verify_password,
 )
-from app.demo.lifecycle import create_demo_identity, get_valid_demo_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import (
-    AnalysisRun,
-    BriefVersion,
-    Chat,
-    GuestMigration,
-    Message,
-    Project,
-    Session as AuthSession,
-    User,
-    new_id,
-    utc_now,
-)
-from app.schemas import AnalysisResponse, ClientInput
-
-logger = logging.getLogger("briefready.auth")
+from app.models import Session as AuthSession, User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -75,81 +55,8 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-class GuestProjectItem(BaseModel):
-    id: str
-    name: str = Field(min_length=1, max_length=120)
-    description: str = Field(default="", max_length=5000)
-    shared_context: str | None = Field(default=None, max_length=20000)
-    client_name: str | None = Field(default=None, max_length=120)
-    project_type: Literal["software", "hardware", "unknown", "other"] = "unknown"
-    deadline: date | None = None
-    context_files: list[dict[str, Any]] = Field(default_factory=list)
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
-class GuestChatItem(BaseModel):
-    id: str
-    project_id: str | None
-    title: str = Field(min_length=1, max_length=120)
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
-class GuestAnalysisItem(BaseModel):
-    id: str
-    chat_id: str
-    source_message_id: str | None = None
-    created_at: datetime | None = None
-    response: dict[str, Any]
-    truncated: bool = False
-
-
-class GuestBriefItem(BaseModel):
-    id: str
-    analysis_run_id: str
-    version: int = Field(ge=1)
-    content: str = Field(min_length=1)
-    created_at: datetime | None = None
-
-
-class GuestKnowledgeItem(BaseModel):
-    project_id: str
-    shared_context: str = Field(default="", max_length=20000)
-    confirmed_requirements: list[dict[str, Any]] = Field(default_factory=list)
-    unresolved_requirements: list[dict[str, Any]] = Field(default_factory=list)
-    open_questions: list[dict[str, Any]] = Field(default_factory=list)
-    latest_brief_markdown: str = ""
-
-
-class GuestSnapshotRequest(BaseModel):
-    version: Literal[1] = 1
-    migration_token: str = Field(min_length=1, max_length=128)
-    projects: list[GuestProjectItem] = Field(default_factory=list)
-    chats: dict[str, list[GuestChatItem]] = Field(default_factory=dict)
-    analyses: dict[str, list[GuestAnalysisItem]] = Field(default_factory=dict)
-    briefs: dict[str, list[GuestBriefItem]] = Field(default_factory=dict)
-    knowledge: dict[str, GuestKnowledgeItem] = Field(default_factory=dict)
-    shared_context: dict[str, str] = Field(default_factory=dict)
-
-
-class GuestMigrateResponse(BaseModel):
-    migration_token: str
-    projects: dict[str, str]
-    chats: dict[str, str]
-    analyses: dict[str, str]
-    briefs: dict[str, str]
-    knowledge: dict[str, str]
-
-
 def _normalize_email(email: str) -> str:
     return email.strip().lower()
-
-
-def _ensure_tz(value: datetime | None) -> datetime:
-    if value is None:
-        return utc_now()
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
 @router.post("/signup", response_model=AuthUserResponse, status_code=status.HTTP_201_CREATED)
@@ -202,39 +109,6 @@ def login(
     return AuthUserResponse(user=UserOut.model_validate(user))
 
 
-@router.post("/demo-login", response_model=AuthUserResponse)
-def demo_login(
-    request: Request,
-    response: Response,
-    db: DbSession = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> AuthUserResponse:
-    """Create or restore an isolated demo identity seeded with the Pulse workspace."""
-    check_rate_limit(request, bucket="login")
-    existing_user = current_user_optional(request, db, settings)
-    if existing_user is not None and getattr(existing_user, "is_demo", False):
-        if get_valid_demo_session(db, existing_user.id) is not None:
-            return AuthUserResponse(user=UserOut.model_validate(existing_user))
-
-    try:
-        user, demo_session = create_demo_identity(db, settings)
-        db.commit()
-        db.refresh(user)
-    except Exception:
-        db.rollback()
-        logger.exception("Failed to create isolated demo workspace")
-        raise HTTPException(status_code=500, detail="Unable to initialize demo workspace")
-
-    session = create_session(db, user.id, request, settings, expires_at=demo_session.expires_at)
-    set_session_cookie(
-        response,
-        session.id,
-        settings,
-        max_age_seconds=settings.demo_session_ttl_hours * 3600,
-    )
-    return AuthUserResponse(user=UserOut.model_validate(user))
-
-
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     request: Request,
@@ -268,202 +142,3 @@ def acknowledge_release(
     user.last_seen_release = payload.release_id
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post("/migrate-guest", response_model=GuestMigrateResponse)
-def migrate_guest(
-    payload: GuestSnapshotRequest,
-    current_user: User = Depends(current_user_required),
-    db: DbSession = Depends(get_db),
-) -> GuestMigrateResponse:
-    existing = db.scalar(
-        select(GuestMigration).where(
-            GuestMigration.user_id == current_user.id,
-            GuestMigration.migration_token == payload.migration_token,
-        )
-    )
-    if existing is not None:
-        return GuestMigrateResponse.model_validate(existing.id_map_json)
-
-    project_map: dict[str, str] = {}
-    chat_map: dict[str, str] = {}
-    analysis_map: dict[str, str] = {}
-    brief_map: dict[str, str] = {}
-    knowledge_map: dict[str, str] = {}
-
-    for guest_project in payload.projects:
-        server_project_id = new_id()
-        knowledge_entry = payload.knowledge.get(guest_project.id)
-        shared_ctx = (
-            payload.shared_context.get(guest_project.id)
-            if guest_project.id in payload.shared_context
-            else (
-                knowledge_entry.shared_context
-                if knowledge_entry is not None
-                else (guest_project.shared_context or "")
-            )
-        )
-        created_at = _ensure_tz(guest_project.created_at)
-        updated_at = _ensure_tz(guest_project.updated_at or guest_project.created_at)
-        project = Project(
-            id=server_project_id,
-            user_id=current_user.id,
-            name=guest_project.name.strip(),
-            description=guest_project.description,
-            shared_context=shared_ctx,
-            client_name=guest_project.client_name,
-            project_type=guest_project.project_type,
-            deadline=guest_project.deadline,
-            context_files=guest_project.context_files,
-            created_at=created_at,
-            updated_at=updated_at,
-        )
-        db.add(project)
-        db.flush()
-        project_map[guest_project.id] = server_project_id
-        if guest_project.id in payload.knowledge or guest_project.id in payload.shared_context or shared_ctx:
-            knowledge_map[guest_project.id] = server_project_id
-
-        for guest_chat in payload.chats.get(guest_project.id, []):
-            server_chat_id = new_id()
-            chat_created = _ensure_tz(guest_chat.created_at)
-            chat_updated = _ensure_tz(guest_chat.updated_at or guest_chat.created_at)
-            chat = Chat(
-                id=server_chat_id,
-                project_id=server_project_id,
-                user_id=current_user.id,
-                title=guest_chat.title.strip(),
-                created_at=chat_created,
-                updated_at=chat_updated,
-            )
-            db.add(chat)
-            db.flush()
-            chat_map[guest_chat.id] = server_chat_id
-
-            for guest_run in payload.analyses.get(guest_chat.id, []):
-                server_run_id = new_id()
-                parsed_response = AnalysisResponse.model_validate(guest_run.response)
-                response_dict = parsed_response.model_dump(mode="json")
-                response_dict["analysis_id"] = server_run_id
-                client_input: ClientInput = parsed_response.input
-                run_created = _ensure_tz(guest_run.created_at)
-
-                message = Message(
-                    id=new_id(),
-                    chat_id=server_chat_id,
-                    role="client",
-                    content=client_input.text or "(migrated guest request)",
-                    created_at=run_created,
-                )
-                db.add(message)
-                db.flush()
-
-                run = AnalysisRun(
-                    id=server_run_id,
-                    chat_id=server_chat_id,
-                    source_message_id=message.id,
-                    input_json=client_input.model_dump(mode="json"),
-                    response_json=response_dict,
-                    created_at=run_created,
-                )
-                db.add(run)
-                db.flush()
-                analysis_map[guest_run.id] = server_run_id
-
-                guest_briefs = sorted(
-                    payload.briefs.get(guest_run.id, []),
-                    key=lambda item: item.version,
-                )
-                if guest_briefs:
-                    seen_versions: set[int] = set()
-                    for guest_brief in guest_briefs:
-                        if guest_brief.version in seen_versions:
-                            continue
-                        seen_versions.add(guest_brief.version)
-                        server_brief_id = new_id()
-                        db.add(
-                            BriefVersion(
-                                id=server_brief_id,
-                                analysis_run_id=server_run_id,
-                                version=guest_brief.version,
-                                content=guest_brief.content,
-                                created_at=_ensure_tz(guest_brief.created_at),
-                            )
-                        )
-                        brief_map[guest_brief.id] = server_brief_id
-                else:
-                    db.add(
-                        BriefVersion(
-                            id=new_id(),
-                            analysis_run_id=server_run_id,
-                            version=1,
-                            content=parsed_response.brief_markdown or "# Draft brief\n",
-                            created_at=run_created,
-                        )
-                    )
-
-    for guest_chat in payload.chats.get("standalone", []):
-        server_chat_id = new_id()
-        chat_created = _ensure_tz(guest_chat.created_at)
-        chat_updated = _ensure_tz(guest_chat.updated_at or guest_chat.created_at)
-        db.add(Chat(id=server_chat_id, project_id=None, user_id=current_user.id,
-                    title=guest_chat.title.strip(), created_at=chat_created, updated_at=chat_updated))
-        db.flush()
-        chat_map[guest_chat.id] = server_chat_id
-        for guest_run in payload.analyses.get(guest_chat.id, []):
-            server_run_id = new_id()
-            parsed_response = AnalysisResponse.model_validate(guest_run.response)
-            response_dict = parsed_response.model_dump(mode="json")
-            response_dict["analysis_id"] = server_run_id
-            client_input: ClientInput = parsed_response.input
-            run_created = _ensure_tz(guest_run.created_at)
-            message = Message(id=new_id(), chat_id=server_chat_id, role="client",
-                              content=client_input.text or "(migrated guest request)", created_at=run_created)
-            db.add(message)
-            db.flush()
-            db.add(AnalysisRun(id=server_run_id, chat_id=server_chat_id, source_message_id=message.id,
-                               input_json=client_input.model_dump(mode="json"), response_json=response_dict,
-                               created_at=run_created))
-            db.flush()
-            analysis_map[guest_run.id] = server_run_id
-            guest_briefs = sorted(payload.briefs.get(guest_run.id, []), key=lambda item: item.version)
-            if guest_briefs:
-                seen_versions: set[int] = set()
-                for guest_brief in guest_briefs:
-                    if guest_brief.version in seen_versions:
-                        continue
-                    seen_versions.add(guest_brief.version)
-                    server_brief_id = new_id()
-                    db.add(BriefVersion(id=server_brief_id, analysis_run_id=server_run_id,
-                                        version=guest_brief.version, content=guest_brief.content,
-                                        created_at=_ensure_tz(guest_brief.created_at)))
-                    brief_map[guest_brief.id] = server_brief_id
-            else:
-                db.add(BriefVersion(id=new_id(), analysis_run_id=server_run_id, version=1,
-                                    content=parsed_response.brief_markdown or "# Draft brief\n",
-                                    created_at=run_created))
-
-    result = GuestMigrateResponse(
-        migration_token=payload.migration_token,
-        projects=project_map,
-        chats=chat_map,
-        analyses=analysis_map,
-        briefs=brief_map,
-        knowledge=knowledge_map,
-    )
-    db.add(
-        GuestMigration(
-            user_id=current_user.id,
-            migration_token=payload.migration_token,
-            id_map_json=result.model_dump(mode="json"),
-        )
-    )
-    db.commit()
-    logger.info(
-        "Migrated guest snapshot for user %s (%d projects, %d chats, %d runs)",
-        current_user.id,
-        len(project_map),
-        len(chat_map),
-        len(analysis_map),
-    )
-    return result

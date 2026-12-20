@@ -149,15 +149,12 @@ class QuestionUpdate(BaseModel):
     validation_config: ValidationConfig | None = None
 
 
-class FormCreate(BaseModel):
+class PublicationFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    project_id: str | None = Field(default=None, min_length=1, max_length=36)
-    chat_id: str | None = Field(default=None, min_length=1, max_length=36)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=10000)
     brief_summary: str = Field(default="", max_length=20000)
     expires_at: datetime | None = None
-    source_metadata: dict[str, Any] | None = None
     questions: list[QuestionCreate] = Field(default_factory=list, max_length=100)
     max_submissions: int = Field(default=1, ge=1, le=100)
 
@@ -175,6 +172,12 @@ class FormCreate(BaseModel):
         if value is not None and value.tzinfo is None:
             raise ValueError("expires_at must include a timezone")
         return value
+
+
+class FormCreate(PublicationFields):
+    project_id: str | None = Field(default=None, min_length=1, max_length=36)
+    chat_id: str | None = Field(default=None, min_length=1, max_length=36)
+    source_metadata: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def require_single_source(self) -> "FormCreate":

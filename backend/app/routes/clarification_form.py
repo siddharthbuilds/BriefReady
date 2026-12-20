@@ -14,9 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.analysis.gemini_provider import GeminiProvider
-from app.auth import current_user_required
+from app.auth import current_user_required, current_user_optional
 from app.clarification_forms import (
-    DeveloperSubmissionResponse, FormCreate, FormResponse, FormStatus, FormUpdate, FormSummary,
+    DeveloperSubmissionResponse, PublicationFields, FormCreate, FormResponse, FormStatus, FormUpdate, FormSummary,
     OrderUpdate, PublishResponse, PublicFormResponse, PublicQuestionResponse, QuestionCreate, QuestionDefinition, QuestionResponse,
     QuestionUpdate, ReviewUpdate, SubmissionRequest, SubmissionResponse, validate_answer,
 )
@@ -596,6 +596,50 @@ def duplicate_form(form_id: str, current_user: User = Depends(current_user_requi
 def delete_draft(form_id: str, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> None:
     form = _private_form(db, form_id, current_user.id); _draft(form); db.delete(form); db.commit()
 
+def _publisher_digest(request: Request) -> str:
+    header = request.headers.get("Authorization", "")
+    match = re.fullmatch(r"Bearer ([a-f0-9-]{36})", header)
+    if not match:
+        raise HTTPException(401, "Publisher credential required")
+    return _digest(match[1])
+
+
+def _managed_publication(form_id: str, request: Request, db: Session = Depends(get_db),
+                         user: User | None = Depends(current_user_optional)) -> ClarificationForm:
+    if "Authorization" not in request.headers:
+        if user is None:
+            raise HTTPException(401, "Sign in required")
+        return _private_form(db, form_id, user.id)
+    form = db.scalar(select(ClarificationForm).where(ClarificationForm.id == form_id,
+                     ClarificationForm.publisher_digest == _publisher_digest(request)).with_for_update())
+    if form is None:
+        raise HTTPException(404, "Form not found")
+    return form
+
+
+@router.post("/shared/publish", response_model=PublishResponse, status_code=201)
+def publish_independent_form(payload: PublicationFields, request: Request, db: Session = Depends(get_db)) -> PublishResponse:
+    _check_public_limit(request, "submit")
+    digest = _publisher_digest(request)
+    form = db.scalar(select(ClarificationForm).where(ClarificationForm.publisher_digest == digest).with_for_update())
+    if form is None:
+        form = ClarificationForm(id=new_id(), publisher_digest=digest, title=payload.title,
+                                 description=payload.description, brief_summary=payload.brief_summary,
+                                 status=FormStatus.DRAFT, expires_at=payload.expires_at, max_submissions=payload.max_submissions)
+        form.questions = [_stored(q.model_copy(update={"source_metadata": None}), form.id) for q in payload.questions]
+        if len({q.display_order for q in form.questions}) != len(form.questions):
+            raise HTTPException(422, "Question display order must be unique")
+        db.add(form)
+        raw = _apply_publish(db, form)
+    else:
+        if form.status != FormStatus.PUBLISHED:
+            raise HTTPException(409, "This form is no longer published")
+        raw = secrets.token_urlsafe(32)
+        form.public_token_digest = _digest(raw)
+    db.commit()
+    return PublishResponse(**_form(form).model_dump(), public_token=raw, share_url=_share_url(raw))
+
+
 @router.post("/manage/{form_id}/publish", response_model=PublishResponse)
 def publish_form(form_id: str, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> PublishResponse:
     form = _private_form(db, form_id, current_user.id)
@@ -603,21 +647,18 @@ def publish_form(form_id: str, current_user: User = Depends(current_user_require
     db.commit(); return PublishResponse(**_form(form).model_dump(), public_token=raw, share_url=_share_url(raw))
 
 @router.post("/manage/{form_id}/rotate-token", response_model=PublishResponse)
-def rotate_token(form_id: str, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> PublishResponse:
-    form = _private_form(db, form_id, current_user.id)
+def rotate_token(form_id: str, form: ClarificationForm = Depends(_managed_publication), db: Session = Depends(get_db)) -> PublishResponse:
     if form.status != FormStatus.PUBLISHED: raise HTTPException(409, "Only published forms have public tokens")
     raw = secrets.token_urlsafe(32); form.public_token_digest = _digest(raw); db.commit()
     return PublishResponse(**_form(form).model_dump(), public_token=raw, share_url=_share_url(raw))
 
 @router.post("/manage/{form_id}/close", response_model=FormResponse)
-def close_form(form_id: str, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> FormResponse:
-    form = _private_form(db, form_id, current_user.id)
+def close_form(form_id: str, form: ClarificationForm = Depends(_managed_publication), db: Session = Depends(get_db)) -> FormResponse:
     if form.status != FormStatus.PUBLISHED: raise HTTPException(409, "Only published forms can be closed")
     form.status, form.closed_at = FormStatus.CLOSED, utc_now(); db.commit(); return _form(form)
 
 @router.post("/manage/{form_id}/revoke", response_model=FormResponse)
-def revoke_form(form_id: str, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> FormResponse:
-    form = _private_form(db, form_id, current_user.id)
+def revoke_form(form_id: str, form: ClarificationForm = Depends(_managed_publication), db: Session = Depends(get_db)) -> FormResponse:
     if form.status not in {FormStatus.PUBLISHED, FormStatus.CLOSED}: raise HTTPException(409, "Only published forms can be revoked")
     form.status, form.revoked_at, form.public_token_digest = FormStatus.REVOKED, utc_now(), None; db.commit(); return _form(form)
 
@@ -663,10 +704,9 @@ def _developer(item: ClarificationFormSubmission) -> DeveloperSubmissionResponse
     return DeveloperSubmissionResponse(id=item.id, form_id=item.form_id, respondent_name=item.respondent_name, respondent_email=item.respondent_email, submitted_at=item.submitted_at, answers={a.question_id: a.answer_value for a in item.answers}, review_status=item.review_status, reviewed_at=item.reviewed_at, developer_note=item.developer_note)
 
 @router.get("/manage/{form_id}/submissions", response_model=list[DeveloperSubmissionResponse])
-def list_submissions(form_id: str, offset: int = 0, limit: int = 50, current_user: User = Depends(current_user_required), db: Session = Depends(get_db)) -> list[DeveloperSubmissionResponse]:
+def list_submissions(form_id: str, offset: int = 0, limit: int = 50, form: ClarificationForm = Depends(_managed_publication), db: Session = Depends(get_db)) -> list[DeveloperSubmissionResponse]:
     if limit < 1 or limit > 100 or offset < 0:
         raise HTTPException(422, "Invalid pagination")
-    form = _private_form(db, form_id, current_user.id)
     rows = db.scalars(select(ClarificationFormSubmission).options(selectinload(ClarificationFormSubmission.answers)).where(ClarificationFormSubmission.form_id == form.id).order_by(ClarificationFormSubmission.submitted_at.desc(), ClarificationFormSubmission.id).offset(offset).limit(limit)).all()
     return [_developer(row) for row in rows]
 

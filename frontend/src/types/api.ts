@@ -42,6 +42,7 @@ export interface ExtractorResult {
 }
 
 export interface ClarificationQuestion {
+  answer_spec?: Pick<import('./clarificationForm').QuestionDefinition, 'question_type' | 'options' | 'validation_config'> | null
   id: string
   question: string
   priority: number // 1 (highest) through 3

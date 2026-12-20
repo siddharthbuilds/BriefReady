@@ -1,4 +1,6 @@
-import { ApiHttpError, isMockMode } from './api'
+import { demoStore } from './demoStore'
+import { isAnswered, isChoiceAnswer } from './clarificationValidation'
+import { ApiHttpError } from './api'
 import type {
   ApplicationStatusResponse,
   ApplyPreviewRequest,
@@ -279,22 +281,103 @@ export const publicClarificationFormApi: PublicClarificationFormApi = {
     }),
 }
 
-// --- Mock implementation for mock-mode development ---
-const mockForms = new Map<string, FormResponse>()
-const mockTokens = new Map<string, string>() // token -> formId
-const mockSubmissions = new Map<string, DeveloperSubmissionResponse[]>() // formId -> submissions
+class SavedMap<T> {
+  constructor(private readonly key: string) {}
+  private read(): Map<string, T> {
+    return new Map(JSON.parse(localStorage.getItem(this.key) ?? '[]'))
+  }
+  get(id: string) { return this.read().get(id) }
+  entries() { return this.read().entries() }
+  values() { return this.read().values() }
+  set(id: string, value: T) {
+    const map = this.read()
+    map.set(id, value)
+    localStorage.setItem(this.key, JSON.stringify([...map]))
+  }
+  delete(id: string) {
+    const map = this.read()
+    map.delete(id)
+    localStorage.setItem(this.key, JSON.stringify([...map]))
+  }
+}
+const savedForms = new SavedMap<FormResponse>('briefready:demo:forms')
+const savedSubmissions = new SavedMap<DeveloperSubmissionResponse[]>('briefready:demo:responses')
+
+interface Publication {
+  credential: string
+  remoteId?: string
+  questions?: Record<string, string>
+}
+const publications = new SavedMap<Publication>('briefready:demo:publications')
+const applications = new SavedMap<ApplicationStatusResponse>('briefready:demo:applications')
+
+async function publicationRequest<T>(formId: string, action: string, method = 'POST') {
+  const publication = publications.get(formId)
+  if (!publication?.remoteId) throw new Error('Publish the form first.')
+  return publicRequest<T>(`${FORM_BASE}/manage/${publication.remoteId}/${action}`, {
+    method, headers: { Authorization: `Bearer ${publication.credential}` },
+  })
+}
+
+async function suggestions(projectId: string | null, chatId: string | null, input: FormSuggestionsRequest): Promise<FormSuggestionsResponse> {
+  const scope = projectId ?? 'standalone'
+  const chats = chatId ? [{ id: chatId }] : await demoStore.listChats(scope)
+  const ledger = projectId ? await demoStore.getProjectRequirementLedger!(projectId) : null
+  let questions = ledger?.questions ?? []
+  let summary = ledger?.brief_markdown ?? ''
+  let requirements = ledger?.requirements ?? []
+  if (input.analysis_run_id || chatId) {
+    for (const chat of chats) {
+      const runs = await demoStore.listAnalyses(scope, chat.id)
+      const match = input.analysis_run_id ? runs.find(r => r.id === input.analysis_run_id) : runs[0]
+      if (!match) continue
+      const { response } = await demoStore.getAnalysis(scope, chat.id, match.id)
+      questions = response.questions
+      summary = response.brief_markdown
+      requirements = response.requirements
+      break
+    }
+  }
+  const source_type = input.source_type ?? (chatId ? 'analysis_run' : 'project_ledger')
+  const project_id = projectId ?? `standalone:${chatId}`
+  return { project_id, source_type, analysis_run_id: input.analysis_run_id, proposed_brief_summary: summary, warnings: [],
+    ledger_fingerprint: ledger?.records.map(r => r.stable_id + r.history.length).join('|') ?? '',
+    suggestions: questions.filter(q => (!input.question_ids || input.question_ids.includes(q.id)) && (!input.blocking_only || q.blocking))
+      .slice(0, input.max_questions ?? 20).map((q, i) => {
+        const linked = requirements.filter(req => q.requirement_ids.includes(req.id)).map(req => req.stable_id || req.statement.toLowerCase().trim())
+        return { source_question_id: q.id, question_text: q.question, question_type: q.answer_spec?.question_type ?? 'long_text',
+          options: q.answer_spec?.options ?? [], validation_config: q.answer_spec?.validation_config ?? {}, description: q.reason, display_order: i + 1,
+          required: q.blocking, priority: q.priority, blocking: q.blocking, ambiguity: q.ambiguity, reason: q.reason, warnings: [],
+          provenance: { schema_version: 1, source_type, project_id, analysis_run_id: input.analysis_run_id, source_question_id: q.id,
+            stable_requirement_ids: linked, requirement_revisions: [], ambiguity: q.ambiguity, blocking: q.blocking,
+            linkage_status: linked.length ? 'verified' : 'unlinked', warnings: [], original_snapshot: {} } }
+      }) }
+}
+
+function editableForm(formId: string) {
+  const form = savedForms.get(formId)
+  if (!form) throw new ApiHttpError('Form not found', 404)
+  if (form.status !== 'draft') throw new ApiHttpError('Published forms cannot be edited.', 409)
+  return form
+}
 
 function nowIso(): string {
   return new Date().toISOString()
 }
 
-function makeMockId(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
+function makeId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID()}`
 }
 
-export const mockClarificationFormApi: ClarificationFormApi = {
+function createSuggestedForm(source: Pick<FormCreate, 'chat_id' | 'project_id'>, input: GenerateFormRequest, result: FormSuggestionsResponse) {
+  if (!result.suggestions.length) throw new Error('No eligible clarification questions were found.')
+  return demoForms.createForm({ ...source, ...input, brief_summary: input.brief_summary ?? '',
+    questions: result.suggestions.map(q => ({ ...q, source_metadata: q.provenance as unknown as Record<string, unknown> })) })
+}
+
+export const demoForms: ClarificationFormApi = {
   async createForm(input) {
-    const id = makeMockId('form')
+    const id = makeId('form')
     const now = nowIso()
     const form: FormResponse = {
       id,
@@ -313,100 +396,67 @@ export const mockClarificationFormApi: ClarificationFormApi = {
       max_submissions: input.max_submissions ?? 1,
       questions: (input.questions ?? []).map((q, idx) => ({
         ...q,
-        id: makeMockId('q'),
+        id: makeId('q'),
         display_order: q.display_order ?? idx + 1,
         created_at: now,
         updated_at: now,
       })),
     }
-    mockForms.set(id, form)
+    savedForms.set(id, form)
     return structuredClone(form)
   },
-  async getFormSuggestions(projectId, input) {
-    return {
-      project_id: projectId,
-      source_type: input.source_type ?? 'project_ledger',
-      analysis_run_id: input.analysis_run_id ?? null,
-      ledger_fingerprint: 'mock-fp-1',
-      proposed_brief_summary: '',
-      suggestions: [],
-      warnings: [],
-    }
-  },
-  async getChatFormSuggestions(chatId, input) {
-    return {
-      project_id: `standalone:${chatId}`,
-      source_type: input.source_type ?? 'analysis_run',
-      analysis_run_id: input.analysis_run_id ?? null,
-      ledger_fingerprint: 'mock-fp-standalone',
-      proposed_brief_summary: '',
-      suggestions: [],
-      warnings: [],
-    }
-  },
+  getFormSuggestions: (projectId, input) => suggestions(projectId, null, input),
+  getChatFormSuggestions: (chatId, input) => suggestions(null, chatId, input),
   async generateForm(projectId, input) {
-    return mockClarificationFormApi.createForm({
-      project_id: projectId,
-      title: input.title,
-      description: input.description,
-      brief_summary: input.brief_summary,
-      expires_at: input.expires_at,
-      max_submissions: input.max_submissions,
-      questions: [],
-    })
+    const result = await suggestions(projectId, null, input)
+    return createSuggestedForm({ project_id: projectId }, input, result)
   },
   async generateChatForm(chatId, input) {
-    return mockClarificationFormApi.createForm({
-      chat_id: chatId,
-      title: input.title,
-      description: input.description,
-      brief_summary: input.brief_summary,
-      expires_at: input.expires_at,
-      max_submissions: input.max_submissions,
-      questions: [],
-    })
+    const result = await suggestions(null, chatId, input)
+    return createSuggestedForm({ chat_id: chatId }, input, result)
   },
   async generateAndPublishProjectForm(projectId, input) {
-    const draft = await mockClarificationFormApi.generateForm(projectId, input)
-    return mockClarificationFormApi.publishForm(draft.id)
+    const draft = await demoForms.generateForm(projectId, input)
+    return demoForms.publishForm(draft.id)
   },
   async generateAndPublishChatForm(chatId, input) {
-    const draft = await mockClarificationFormApi.generateChatForm(chatId, input)
-    return mockClarificationFormApi.publishForm(draft.id)
+    const draft = await demoForms.generateChatForm(chatId, input)
+    return demoForms.publishForm(draft.id)
   },
   async getFormSuggestionsForSource(source, input) {
     return source.kind === 'project'
-      ? mockClarificationFormApi.getFormSuggestions(source.projectId, input)
-      : mockClarificationFormApi.getChatFormSuggestions(source.chatId, input)
+      ? demoForms.getFormSuggestions(source.projectId, input)
+      : demoForms.getChatFormSuggestions(source.chatId, input)
   },
   async generateFormForSource(source, input) {
     return source.kind === 'project'
-      ? mockClarificationFormApi.generateForm(source.projectId, input)
-      : mockClarificationFormApi.generateChatForm(source.chatId, input)
+      ? demoForms.generateForm(source.projectId, input)
+      : demoForms.generateChatForm(source.chatId, input)
   },
   async generateAndPublishFormForSource(source, input) {
     return source.kind === 'project'
-      ? mockClarificationFormApi.generateAndPublishProjectForm(source.projectId, input)
-      : mockClarificationFormApi.generateAndPublishChatForm(source.chatId, input)
+      ? demoForms.generateAndPublishProjectForm(source.projectId, input)
+      : demoForms.generateAndPublishChatForm(source.chatId, input)
   },
   async getForm(formId) {
-    const form = mockForms.get(formId)
+    const form = savedForms.get(formId)
     if (!form) throw new ApiHttpError('Form not found', 404)
     return structuredClone(form)
   },
   async updateForm(formId, input) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     Object.assign(form, input, { updated_at: nowIso() })
+    savedForms.set(formId, form)
     return structuredClone(form)
   },
   async deleteForm(formId) {
-    mockForms.delete(formId)
+    editableForm(formId)
+    savedForms.delete(formId)
   },
   async duplicateForm(formId) {
-    const form = mockForms.get(formId)
+    const form = savedForms.get(formId)
     if (!form) throw new ApiHttpError('Form not found', 404)
-    return mockClarificationFormApi.createForm({
+    return demoForms.createForm({
       project_id: form.project_id,
       chat_id: form.chat_id,
       title: `${form.title} (Copy)`,
@@ -426,7 +476,7 @@ export const mockClarificationFormApi: ClarificationFormApi = {
     })
   },
   async listProjectForms(projectId) {
-    return Array.from(mockForms.values())
+    return Array.from(savedForms.values())
       .filter((f) => f.project_id === projectId)
       .map((f) => ({
         id: f.id,
@@ -436,11 +486,11 @@ export const mockClarificationFormApi: ClarificationFormApi = {
         status: f.status,
         expires_at: f.expires_at,
         published_at: f.published_at,
-        submission_count: (mockSubmissions.get(f.id) ?? []).length,
+        submission_count: (savedSubmissions.get(f.id) ?? []).length,
       }))
   },
   async listChatForms(chatId) {
-    return Array.from(mockForms.values())
+    return Array.from(savedForms.values())
       .filter((f) => f.project_id === null && f.chat_id === chatId)
       .map((f) => ({
         id: f.id,
@@ -450,47 +500,47 @@ export const mockClarificationFormApi: ClarificationFormApi = {
         status: f.status,
         expires_at: f.expires_at,
         published_at: f.published_at,
-        submission_count: (mockSubmissions.get(f.id) ?? []).length,
+        submission_count: (savedSubmissions.get(f.id) ?? []).length,
       }))
   },
   async listFormsForSource(source) {
     return source.kind === 'project'
-      ? mockClarificationFormApi.listProjectForms(source.projectId)
-      : mockClarificationFormApi.listChatForms(source.chatId)
+      ? demoForms.listProjectForms(source.projectId)
+      : demoForms.listChatForms(source.chatId)
   },
   async addQuestion(formId, input) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     const now = nowIso()
     const q: QuestionResponse = {
       ...input,
-      id: makeMockId('q'),
+      id: makeId('q'),
       created_at: now,
       updated_at: now,
     }
     form.questions.push(q)
     form.updated_at = now
+    savedForms.set(formId, form)
     return structuredClone(q)
   },
   async updateQuestion(formId, questionId, input) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     const q = form.questions.find((item) => item.id === questionId)
     if (!q) throw new ApiHttpError('Question not found', 404)
     Object.assign(q, input, { updated_at: nowIso() })
+    savedForms.set(formId, form)
     return structuredClone(q)
   },
   async confirmQuestionLinkage(formId, questionId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     const q = form.questions.find((item) => item.id === questionId)
     if (!q) throw new ApiHttpError('Question not found', 404)
+    savedForms.set(formId, form)
     return structuredClone(q)
   },
   async reorderQuestions(formId, questionIds) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     const byId = new Map(form.questions.map((q) => [q.id, q]))
+    if (new Set(questionIds).size !== byId.size || questionIds.length !== byId.size || questionIds.some(id => !byId.has(id))) throw new Error('Include each question once.')
     form.questions = questionIds
       .map((id, idx) => {
         const q = byId.get(id)
@@ -498,117 +548,120 @@ export const mockClarificationFormApi: ClarificationFormApi = {
         return { ...q, display_order: idx + 1 }
       })
       .filter((q): q is QuestionResponse => q !== null)
+    savedForms.set(formId, form)
     return structuredClone(form)
   },
   async deleteQuestion(formId, questionId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
+    const form = editableForm(formId)
     form.questions = form.questions.filter((q) => q.id !== questionId)
+    savedForms.set(formId, form)
   },
   async publishForm(formId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
-    const token = `mock_${makeMockId('tok')}_${makeMockId('sec')}`
-    form.status = 'published'
-    form.published_at = nowIso()
-    mockTokens.set(token, formId)
-    return {
-      ...structuredClone(form),
-      public_token: token,
-      share_url: `${window.location.origin}/clarification/${token}`,
-    }
+    const form = editableForm(formId)
+    const publication = publications.get(formId) ?? { credential: crypto.randomUUID() }
+    publications.set(formId, publication)
+    const { title, description, brief_summary, expires_at, max_submissions } = form
+    const questions = form.questions.map(({ question_text, description, question_type, required, display_order, options, validation_config }) =>
+      ({ question_text, description, question_type, required, display_order, options, validation_config }))
+    const shared = await publicRequest<PublishResponse>(`${FORM_BASE}/shared/publish`, {
+      method: 'POST', headers: { Authorization: `Bearer ${publication.credential}` },
+      body: JSON.stringify({ title, description, brief_summary, expires_at, max_submissions, questions }),
+    })
+    publications.set(formId, { ...publication, remoteId: shared.id, questions: Object.fromEntries(shared.questions.map(q =>
+      [q.id, form.questions.find(local => local.display_order === q.display_order)!.id])) })
+    form.status = shared.status
+    form.published_at = shared.published_at
+    savedForms.set(formId, form)
+    return { ...form, public_token: shared.public_token, share_url: shared.share_url ?? `${window.location.origin}/clarification/${shared.public_token}` }
   },
   async rotateToken(formId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
-    for (const [tok, fid] of mockTokens.entries()) {
-      if (fid === formId) mockTokens.delete(tok)
-    }
-    const token = `mock_${makeMockId('tok')}_${makeMockId('sec')}`
-    mockTokens.set(token, formId)
-    return {
-      ...structuredClone(form),
-      public_token: token,
-      share_url: `${window.location.origin}/clarification/${token}`,
-    }
+    const shared = await publicationRequest<PublishResponse>(formId, 'rotate-token')
+    return { ...await demoForms.getForm(formId), public_token: shared.public_token, share_url: shared.share_url ?? `${window.location.origin}/clarification/${shared.public_token}` }
   },
   async closeForm(formId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
-    form.status = 'closed'
-    form.closed_at = nowIso()
-    return structuredClone(form)
+    const shared = await publicationRequest<FormResponse>(formId, 'close')
+    const form = { ...await demoForms.getForm(formId), status: shared.status, closed_at: shared.closed_at }
+    savedForms.set(formId, form)
+    return form
   },
   async revokeForm(formId) {
-    const form = mockForms.get(formId)
-    if (!form) throw new ApiHttpError('Form not found', 404)
-    form.status = 'revoked'
-    form.revoked_at = nowIso()
-    return structuredClone(form)
+    const shared = await publicationRequest<FormResponse>(formId, 'revoke')
+    const form = { ...await demoForms.getForm(formId), status: shared.status, revoked_at: shared.revoked_at }
+    savedForms.set(formId, form)
+    return form
   },
   async listSubmissions(formId) {
-    return structuredClone(mockSubmissions.get(formId) ?? [])
+    const publication = publications.get(formId)
+    if (!publication?.remoteId) return []
+    const rows = await publicationRequest<DeveloperSubmissionResponse[]>(formId, 'submissions?limit=100', 'GET')
+    const previous = savedSubmissions.get(formId) ?? []
+    const result = rows.map(row => {
+      const review = previous.find(s => s.id === row.id)
+      return { ...row, form_id: formId, review_status: review?.review_status ?? row.review_status,
+        reviewed_at: review?.reviewed_at ?? null, developer_note: review?.developer_note ?? null,
+        answers: Object.fromEntries(Object.entries(row.answers).map(([id, value]) => [publication.questions?.[id] ?? id, value])) }
+    })
+    savedSubmissions.set(formId, result)
+    return result
   },
   async getSubmission(formId, submissionId) {
-    const sub = (mockSubmissions.get(formId) ?? []).find((s) => s.id === submissionId)
+    const sub = (savedSubmissions.get(formId) ?? []).find((s) => s.id === submissionId)
     if (!sub) throw new ApiHttpError('Submission not found', 404)
     return structuredClone(sub)
   },
   async reviewSubmission(formId, submissionId, input) {
-    const subs = mockSubmissions.get(formId) ?? []
+    const subs = savedSubmissions.get(formId) ?? []
     const sub = subs.find((s) => s.id === submissionId)
     if (!sub) throw new ApiHttpError('Submission not found', 404)
     sub.review_status = input.review_status
     sub.developer_note = input.developer_note ?? sub.developer_note
     sub.reviewed_at = input.review_status === 'reviewed' ? nowIso() : null
+    savedSubmissions.set(formId, subs)
     return structuredClone(sub)
   },
   async applyPreview(formId, submissionId) {
-    return {
-      form_id: formId,
-      submission_id: submissionId,
-      project_id: mockForms.get(formId)?.project_id ?? 'mock-project',
-      review_status: 'reviewed',
-      eligible: true,
-      eligibility_reasons: [],
-      ledger_fingerprint: 'mock-fp-1',
-      items: [],
-      warnings: [],
-    }
+    const form = await demoForms.getForm(formId)
+    const submission = await demoForms.getSubmission(formId, submissionId)
+    const ledger = form.project_id ? await demoStore.getProjectRequirementLedger!(form.project_id) : null
+    const items = form.questions.map(q => {
+      const answer = submission.answers[q.id]
+      const value = isChoiceAnswer(answer) ? [...answer.selected.map(id => q.options.find(o => o.id === id)?.label ?? id), answer.other_text].filter(Boolean).join(', ') : String(answer ?? '')
+      const refs = q.source_metadata?.stable_requirement_ids
+      return { question_id: q.id, question_text: q.question_text, question_type: q.question_type, rendered_response: value,
+        meaningful: isAnswered(q, answer), stable_requirement_ids: Array.isArray(refs) ? refs.map(String) : [],
+        requirement_states: [], linkage_status: String(q.source_metadata?.linkage_status ?? 'unlinked'), warnings: [] }
+    })
+    const eligible = submission.review_status === 'reviewed' && items.some(i => i.meaningful)
+    return { form_id: formId, submission_id: submissionId, project_id: form.project_id ?? `standalone:${form.chat_id}`,
+      review_status: submission.review_status, eligible, eligibility_reasons: eligible ? [] : ['Review the response before applying answers.'],
+      ledger_fingerprint: JSON.stringify(ledger?.records.map(r => [r.stable_id, r.history.length]) ?? []), items, warnings: [] }
   },
-  async applySubmission(_formId, _submissionId, input) {
-    return {
-      application_id: makeMockId('app'),
-      status: 'completed',
-      analysis_run_id: null,
-      replayed: false,
-      applied_question_ids: input.question_ids,
-      skipped_question_ids: [],
-      requirements_resolved: [],
-      requirements_remaining_unresolved: [],
-      new_requirements: [],
-      requirements_needing_review: [],
-      warnings: [],
-      project_outputs: {},
-    }
+  async applySubmission(formId, submissionId, input) {
+    const key = formId + ':' + submissionId
+    const previous = applications.get(key)
+    if (previous) return { ...previous.result_summary as unknown as ApplySubmissionResponse, replayed: true }
+    const form = await demoForms.getForm(formId)
+    const preview = await demoForms.applyPreview(formId, submissionId, input)
+    if (!preview.eligible || (input.expected_ledger_fingerprint && input.expected_ledger_fingerprint !== preview.ledger_fingerprint))
+      throw new Error('Refresh and review the response before applying answers.')
+    const selected = preview.items.filter(i => i.meaningful && input.question_ids.includes(i.question_id))
+    if (!selected.length) throw new Error('Select at least one answer.')
+    const text = selected.map(i => `${i.question_text}\nClient answer: ${i.rendered_response}`).join('\n\n')
+    const { run } = await demoStore.quickAnalysis({ project_id: form.project_id, chat_id: form.chat_id ?? input.chat_id,
+      request_token: key, input: { text, project_type: 'unknown', source_id: 'client_clarification' } })
+    const result: ApplySubmissionResponse = { application_id: crypto.randomUUID(), status: 'completed', analysis_run_id: run.id, replayed: false,
+      applied_question_ids: selected.map(i => i.question_id), skipped_question_ids: [], requirements_resolved: [],
+      requirements_remaining_unresolved: [], new_requirements: run.response.requirements.map(r => r.id), requirements_needing_review: [], warnings: [], project_outputs: {} }
+    applications.set(key, { application_id: result.application_id, submission_id: submissionId, form_id: formId, project_id: preview.project_id,
+      status: 'completed', selected_question_ids: result.applied_question_ids, resulting_analysis_run_id: run.id, result_summary: { ...result },
+      failure_code: null, created_at: nowIso(), completed_at: nowIso() })
+    return result
   },
   async getApplicationStatus(formId, submissionId) {
-    return {
-      application_id: makeMockId('app'),
-      submission_id: submissionId,
-      form_id: formId,
-      project_id: mockForms.get(formId)?.project_id ?? 'mock-project',
-      status: 'completed',
-      selected_question_ids: [],
-      resulting_analysis_run_id: null,
-      result_summary: {},
-      failure_code: null,
-      created_at: nowIso(),
-      completed_at: nowIso(),
-    }
+    const application = applications.get(formId + ':' + submissionId)
+    if (!application) throw new ApiHttpError('Application not found', 404)
+    return application
   },
 }
 
-export const clarificationFormApi: ClarificationFormApi = isMockMode
-  ? mockClarificationFormApi
-  : createClarificationFormApi()
+export const clarificationFormApi = createClarificationFormApi()

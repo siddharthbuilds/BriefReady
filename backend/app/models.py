@@ -252,7 +252,8 @@ class ClarificationForm(Base):
     # Set when the form is scoped to a single chat (required for standalone forms,
     # optional for project-level forms).
     chat_id: Mapped[str | None] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), nullable=True, index=True)
-    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    publisher_digest: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     brief_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")

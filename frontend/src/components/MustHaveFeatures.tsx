@@ -48,7 +48,7 @@ export function MustHaveFeatures({
   chatId,
 }: MustHaveFeaturesProps) {
   const { state: authState } = useAuth()
-  const userScope = authState.kind === 'user' ? authState.user.id : 'guest'
+  const userScope = authState.kind === 'user' ? authState.user.id : 'signedOut'
   const storageKey = buildStorageKey(userScope, projectId, chatId, runId)
 
   const validIds = useMemo(

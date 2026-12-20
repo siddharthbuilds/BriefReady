@@ -1055,7 +1055,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .change-event time { color: var(--color-muted); font-size: 11px; display: block; margin-top: 2px; }
 .change-event em { font-style: normal; color: var(--color-primary); font-size: 11px; font-weight: 600; margin-left: 6px; }
 
-/* ======================== auth & guest mode ======================== */
+/* ======================== authentication ======================== */
 .auth-shell { min-height: 100vh; display: grid; place-items: center; padding: 28px 16px; background: var(--color-surface); }
 .auth-card { width: 100%; max-width: 440px; padding: 28px; border-radius: var(--radius-card); box-shadow: var(--shadow-card); display: grid; gap: 16px; }
 .auth-wordmark { justify-self: start; text-decoration: none; }
@@ -1087,7 +1087,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .settings-summary strong { font-size: 13px; color: var(--color-ink); }
 .settings-summary p { margin: 2px 0 0; }
 
-/* Sidebar profile & guest footer */
+/* Sidebar profile */
 .sidebar-profile { position: relative; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--color-border); }
 .profile-trigger { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--color-ink); font-size: 13px; font-weight: 600; text-align: left; }
 .profile-trigger:hover { background: var(--color-surface-soft); }
@@ -1097,21 +1097,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .profile-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: 10px; box-shadow: var(--shadow-float); padding: 4px; display: grid; gap: 2px; z-index: 20; }
 .profile-menu-item { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text); font-size: 13px; font-weight: 500; text-decoration: none; text-align: left; }
 .profile-menu-item:hover { background: var(--color-surface-soft); color: var(--color-primary); }
-.guest-footer { margin-top: auto; padding: 10px; border-top: 1px solid var(--color-border); display: grid; gap: 8px; }
-.guest-footer-copy { margin: 0; color: var(--color-muted); font-size: 11.5px; line-height: 1.4; }
-.guest-split-buttons { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill); overflow: hidden; background: var(--color-surface-raised); }
-.guest-split-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--color-ink); text-decoration: none; }
-.guest-split-btn:hover { background: var(--color-surface-soft); }
-.guest-split-btn.primary { background: var(--color-primary); color: #fff; border-left: 1px solid var(--color-primary); }
-.guest-split-btn.primary:hover { background: var(--color-primary-hover); }
 
-/* Dashboard dismissible blue guest banner */
-.guest-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin: 0 0 14px; border-radius: var(--radius-sm); background: #eaf3ff; border: 1px solid #b9d4f8; color: #16487d; font-size: 13px; line-height: 1.45; }
-.guest-banner a { color: #0f3d6e; font-weight: 600; text-decoration: underline; }
-.guest-banner-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: #16487d; }
-.guest-banner-close:hover { background: rgba(22, 72, 125, 0.1); }
-.migration-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 24px; background: var(--color-unclear-bg); border-bottom: 1px solid #edd6a3; color: var(--color-unclear); font-size: 13px; line-height: 1.45; }
-.migration-banner .guest-banner-close { color: var(--color-unclear); }
 
 /* Shared chat composer */
 .composer-wrap { margin-bottom: 20px; }

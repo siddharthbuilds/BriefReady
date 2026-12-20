@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { Modal } from './Modal'
 import { ClarificationQuestionRenderer } from './ClarificationQuestionRenderer'
-import { clarificationFormApi } from '../lib/clarificationFormApi'
+import { useWorkspaceForms } from '../lib/auth'
 import { validateAllAnswers } from '../lib/clarificationValidation'
 import type { ClarificationQuestion } from '../types/api'
 import type {
@@ -144,6 +144,7 @@ export function ClarificationFormBuilder({
   onPublished,
   onOpenManagement,
 }: Props) {
+  const clarificationFormApi = useWorkspaceForms()
   const [tab, setTab] = useState<'configure' | 'preview'>('configure')
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -279,7 +280,7 @@ export function ClarificationFormBuilder({
     return () => {
       cancelled = true
     }
-  }, [open, existingFormId, source, sourceLabel, runId, initialQuestions])
+  }, [open, existingFormId, source, sourceLabel, runId, initialQuestions, clarificationFormApi])
 
   const previewQuestions: QuestionResponse[] = useMemo(
     () =>

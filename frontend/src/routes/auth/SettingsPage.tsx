@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 
 export function SettingsPage() {
@@ -28,14 +27,7 @@ export function SettingsPage() {
             )}
             <p className="muted-note">Additional account preferences are coming soon.</p>
           </div>
-        ) : (
-          <div className="settings-summary">
-            <p className="muted-note">You are currently browsing as a guest.</p>
-            <div>
-              <Link to="/login" className="primary-button auth-cta-link">Log in</Link>
-            </div>
-          </div>
-        )}
+        ) : null}
       </section>
     </div>
   )

@@ -16,7 +16,7 @@ import { StackPanel } from '../components/StackPanel'
 import { ChangesTab } from '../components/ChangesTab'
 import { useAnalysisLoading } from '../components/analysisLoadingContext'
 import { useAuth } from '../lib/auth'
-import { clarificationFormApi } from '../lib/clarificationFormApi'
+import { useWorkspaceForms } from '../lib/auth'
 import { useApi, useProject, useRun, useRuns } from '../lib/hooks'
 import type { ClarificationQuestion, RequirementStatus } from '../types/api'
 import type { ClarificationFormSource, PublishResponse } from '../types/clarificationForm'
@@ -28,6 +28,7 @@ const actionItems: { key: ActionTab; title: string; subtitle: string; icon: type
 ]
 
 export function WorkspaceOverview() {
+  const clarificationFormApi = useWorkspaceForms()
   const api = useApi()
   const navigate = useNavigate()
   const analysisLoading = useAnalysisLoading()
@@ -56,9 +57,9 @@ export function WorkspaceOverview() {
   const [formError, setFormError] = useState('')
   const [generatingForm, setGeneratingForm] = useState(false)
   const [readyForm, setReadyForm] = useState<PublishResponse | null>(null)
-  const isGuestOrUnauthenticated = authState.kind !== 'user'
+  const signedOut = authState.kind !== 'user'
   const isStandalone = projectId === 'standalone'
-  const canCreateForm = !isGuestOrUnauthenticated && (!isStandalone || Boolean(chatId))
+  const canCreateForm = !signedOut && (!isStandalone || Boolean(chatId))
   const formSource: ClarificationFormSource = useMemo(
     () => (isStandalone ? { kind: 'chat', chatId: chatId ?? '' } : { kind: 'project', projectId }),
     [isStandalone, chatId, projectId],
@@ -74,12 +75,12 @@ export function WorkspaceOverview() {
       // Non-fatal: keep count at 0
     })
     return () => { cancelled = true }
-  }, [canCreateForm, formSource])
+  }, [canCreateForm, formSource, clarificationFormApi])
 
   async function handleGenerateAndPublishForm(selectedQuestions: ClarificationQuestion[]) {
     setFormNotice('')
     setFormError('')
-    if (isGuestOrUnauthenticated) {
+    if (signedOut) {
       setFormNotice('Sign in to create and share client clarification forms.')
       return
     }
@@ -115,7 +116,7 @@ export function WorkspaceOverview() {
 
   function handleLaunchFormBuilder(selectedQuestions: ClarificationQuestion[]) {
     setFormNotice('')
-    if (isGuestOrUnauthenticated) {
+    if (signedOut) {
       setFormNotice('Sign in to create and manage client clarification forms.')
       return
     }
@@ -131,7 +132,7 @@ export function WorkspaceOverview() {
 
   function handleOpenFormManagement() {
     setFormNotice('')
-    if (isGuestOrUnauthenticated) {
+    if (signedOut) {
       setFormNotice('Sign in to manage client clarification forms and responses.')
       return
     }

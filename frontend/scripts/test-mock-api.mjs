@@ -43,7 +43,7 @@ const source = readFileSync('src/lib/mockApi.ts', 'utf8').replace(
 ).replace(
   "import { deriveChatTitle } from './titles'",
   titlesSource,
-)
+).replace("import { compareVersions } from './compareVersions'", readFileSync('src/lib/compareVersions.ts', 'utf8'))
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
 const { mockApi } = await import(moduleUrl)

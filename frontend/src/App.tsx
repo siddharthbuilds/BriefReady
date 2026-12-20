@@ -1,5 +1,5 @@
-import { Suspense, useEffect } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Suspense } from 'react'
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { Dashboard } from './routes/Dashboard'
 import { ProjectOverview } from './routes/ProjectOverview'
 import { ProjectVersions } from './routes/ProjectVersions'
@@ -15,27 +15,17 @@ import { UnderTheHoodPage } from './routes/UnderTheHoodPage'
 import { NewChatPage } from './routes/NewChatPage'
 import { LibraryPage } from './routes/LibraryPage'
 import { AnalysisLoadingProvider } from './components/AnalysisLoading'
-import { useGuestMigration } from './lib/auth'
-import { remapPathnameWithMigration } from './lib/guestStore'
+import { useAuth } from './lib/auth'
 
 function RouteFallback() {
   return <div className="route-fallback"><span className="button-spinner" /> Loading…</div>
 }
 
-function GuestMigrationRouteSync() {
-  const { lastMigrationMap } = useGuestMigration()
-  const location = useLocation()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!lastMigrationMap) return
-    const nextPath = remapPathnameWithMigration(location.pathname, lastMigrationMap)
-    if (nextPath !== location.pathname) {
-      navigate(`${nextPath}${location.search}`, { replace: true })
-    }
-  }, [lastMigrationMap, location.pathname, location.search, navigate])
-
-  return null
+function Workspace() {
+  const { state } = useAuth()
+  if (state.kind === 'loading') return <RouteFallback />
+  if (state.kind !== 'user') return <Navigate to="/login" replace />
+  return <AppLayout key={state.user.id} />
 }
 
 function LegacyAnalysisRedirect() {
@@ -52,12 +42,11 @@ function App() {
   return (
     <AnalysisLoadingProvider>
       <Suspense fallback={<RouteFallback />}>
-        <GuestMigrationRouteSync />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/clarification/:token" element={<PublicClarificationPage />} />
-          <Route path="/" element={<AppLayout />}>
+          <Route path="/" element={<Workspace />}>
             <Route index element={<Dashboard />} />
             <Route path="about" element={<AboutPage />} />
             <Route path="under-the-hood" element={<UnderTheHoodPage />} />

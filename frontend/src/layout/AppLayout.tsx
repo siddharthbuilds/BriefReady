@@ -4,7 +4,7 @@ import { ArrowRight, Bell, ChevronDown, Folder, House, Info, LogOut, Menu, Messa
 import { BrandMark } from '../components/BrandMark'
 import { FloatingMenu } from '../components/FloatingMenu'
 import { Modal } from '../components/Modal'
-import { useAuth, useGuestMigration } from '../lib/auth'
+import { useAuth } from '../lib/auth'
 import { useApi, useProjects } from '../lib/hooks'
 import type { Chat } from '../types/api'
 import type { ProjectCreate } from '../types/api'
@@ -23,7 +23,6 @@ export function AppLayout() {
   const location = useLocation()
   const isInformationPage = location.pathname === '/about' || location.pathname === '/under-the-hood'
   const { state: authState, logout } = useAuth()
-  const { migrationError, dismissMigrationError } = useGuestMigration()
   const { data: projects, error: projectsError, loading, reload } = useProjects(!isInformationPage)
   const [allChats, setAllChats] = useState<Chat[]>([])
   const [chatRevision, setChatRevision] = useState(0)
@@ -95,7 +94,7 @@ export function AppLayout() {
     window.setTimeout(() => setProjectNotice(''), 3500)
   }
   async function signOut() {
-    try { await logout(); setMenu(null); navigate('/') }
+    try { await logout(); setMenu(null); navigate('/login', { replace: true }) }
     catch (reason) { setChatError((reason as Error).message) }
   }
 
@@ -116,7 +115,7 @@ export function AppLayout() {
         </div>
         <div className="br-dropdown-anchor" ref={profileRef}>
           <button type="button" className="br-avatar" aria-label="Profile" aria-expanded={menu === 'profile'} onClick={() => setMenu(menu === 'profile' ? null : 'profile')}>{authState.kind === 'user' ? initials : <UserRound size={19} />}</button>
-          {menu === 'profile' && <div className="br-dropdown br-profile"><button type="button" onClick={() => { setMenu(null); updatesTrigger.current?.focus(); updatesTrigger.current?.click() }}><Sparkles size={16} />What's New</button>{authState.kind === 'user' ? <><div className="br-profile-summary"><span className="br-avatar">{initials}</span><span><b title={userName}>{userName}</b><small title={authState.user.email}>{authState.user.email}</small></span></div><Link to="/app/settings"><Settings size={16} />Settings</Link><button type="button" onClick={() => void signOut()}><LogOut size={16} />Sign out</button></> : <><strong>Guest user</strong><Link to="/login">Log in</Link><Link to="/signup">Sign up</Link></>}</div>}
+          {menu === 'profile' && <div className="br-dropdown br-profile"><button type="button" onClick={() => { setMenu(null); updatesTrigger.current?.focus(); updatesTrigger.current?.click() }}><Sparkles size={16} />What's New</button>{authState.kind === 'user' && <><div className="br-profile-summary"><span className="br-avatar">{initials}</span><span><b title={userName}>{userName}</b><small title={authState.user.email}>{authState.user.email}</small></span></div><Link to="/app/settings"><Settings size={16} />Settings</Link><button type="button" onClick={() => void signOut()}><LogOut size={16} />Sign out</button></>}</div>}
         </div>
       </div>
     </header>
@@ -134,7 +133,6 @@ export function AppLayout() {
       </section>
     </aside></>}
     <main className={`main-content br-main ${isInformationPage ? 'br-information-main' : ''}`}>
-      {migrationError && <div role="status" className="migration-banner">{migrationError}<button type="button" aria-label="Dismiss migration notice" onClick={dismissMigrationError}><X size={14} /></button></div>}
       {chatError && <div role="alert" className="message-banner error-banner br-shell-error">{chatError}<button type="button" aria-label="Dismiss error" onClick={() => setChatError('')}><X size={14} /></button></div>}
       <Outlet context={{ projects: sortedProjects, chats, loading, error: projectsError || chatError, openProjectCreate, refreshWorkspace } satisfies WorkspaceContext} />
     </main>

@@ -1,15 +1,16 @@
 from datetime import timedelta
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app.config import get_settings
 from app.db import Base, get_db
-from app.demo.lifecycle import cleanup_expired_demo_sessions
+from app.demo.lifecycle import cleanup_expired_demo_sessions, create_demo_identity
 from app.main import app
-from app.models import DemoSession, Project, ProjectVersion, Session as AuthSession, User, utc_now
-from app.version_tracking.capture import trusted_canonical_version
+from app.models import DemoSession, Project, Session as AuthSession, User, utc_now
 
 
 def _setup_engine():
@@ -31,90 +32,35 @@ def _setup_engine():
     return engine
 
 
-def test_isolated_demo_sessions_pulse_seed_and_version_comparison():
+def test_publication_can_collect_remote_answers_without_a_workspace():
     engine = _setup_engine()
+    base = "/api/v1/clarification-form"
+    headers = {"Authorization": f"Bearer {uuid4()}"}
     try:
-        with TestClient(app) as client_a, TestClient(app) as client_b:
-            # Visitor A & B each start an isolated demo session
-            resp_a = client_a.post("/auth/demo-login")
-            resp_b = client_b.post("/auth/demo-login")
-            assert resp_a.status_code == 200
-            assert resp_b.status_code == 200
-            user_a = resp_a.json()["user"]
-            user_b = resp_b.json()["user"]
-            assert user_a["is_demo"] is True
-            assert user_b["is_demo"] is True
-            assert user_a["id"] != user_b["id"]
-            assert user_a["email"] != user_b["email"]
-            assert "password" not in user_a
-
-            # Refresh / repeat demo-login restores same identity (no duplicate)
-            assert client_a.get("/auth/me").json()["user"]["id"] == user_a["id"]
-            assert client_a.post("/auth/demo-login").json()["user"]["id"] == user_a["id"]
-
-            # Both receive Pulse Booking Platform with 2 chats (PDF baseline + simulated update), 2 versions, and a published form
-            proj_a = client_a.get("/api/v1/projects").json()[0]
-            proj_b = client_b.get("/api/v1/projects").json()[0]
-            assert proj_a["id"] != proj_b["id"]
-            assert proj_a["name"] == "Pulse Booking Platform"
-            assert proj_a["client_name"] == "Pulse Technologies"
-
-            chats_a = client_a.get(f"/api/v1/projects/{proj_a['id']}/chats").json()
-            assert len(chats_a) == 2
-
-            # Visitor A edits project name; Visitor B does NOT see the change
-            client_a.patch(f"/api/v1/projects/{proj_a['id']}", json={"name": "Visitor A Edited Pulse"})
-            assert client_b.get(f"/api/v1/projects/{proj_b['id']}").json()["name"] == "Pulse Booking Platform"
-            # Cross-visitor access denied
-            assert client_a.get(f"/api/v1/projects/{proj_b['id']}").status_code == 404
-
-            # Verify analyses and BriefVersions on the PDF baseline chat
-            conv1 = next(c for c in chats_a if c["title"] == "Pulse Client Brief (PDF)")
-            runs = client_a.get(f"/api/v1/projects/{proj_a['id']}/chats/{conv1['id']}/analyses").json()
-            assert len(runs) == 1
-            briefs = client_a.get(f"/api/v1/projects/{proj_a['id']}/chats/{conv1['id']}/analyses/{runs[0]['id']}/brief-versions").json()
-            assert len(briefs) == 1
-
-            # Verify trusted canonical ProjectVersions V1 (PDF baseline) and V2 (simulated)
-            hist = client_a.get(f"/api/v1/projects/{proj_a['id']}/versions").json()["items"]
-            assert [v["version_number"] for v in hist] == [2, 1]
-            v2_id, v1_id = hist[0]["id"], hist[1]["id"]
-            assert "Simulated" in hist[0]["title"]
-
+        with TestClient(app) as publisher, TestClient(app) as recipient:
+            payload = {"title": "Booking policy", "questions": [{"question_text": "Who approves a booking?",
+                       "question_type": "short_text", "required": True, "display_order": 1}]}
+            published = publisher.post(f"{base}/shared/publish", json=payload, headers=headers)
+            assert published.status_code == 201, published.text
+            form = published.json()
+            public_path = f"{base}/{form['public_token']}"
+            public = recipient.get(public_path).json()
+            qid = public["questions"][0]["id"]
+            response = recipient.post(f"{public_path}/submit", json={"answers": {qid: "Owner"}})
+            assert response.status_code == 201, response.text
+            manage = f"{base}/manage/{form['id']}"
+            assert recipient.get(f"{manage}/submissions").status_code == 401
+            assert recipient.get(f"{manage}/submissions", headers={"Authorization": f"Bearer {uuid4()}"}).status_code == 404
+            assert publisher.get(f"{manage}/submissions", headers=headers).json()[0]["answers"][qid] == "Owner"
+            rotated = publisher.post(f"{manage}/rotate-token", headers=headers).json()
+            assert recipient.get(public_path).status_code == 404
+            assert recipient.get(f"{base}/{rotated['public_token']}").status_code == 200
+            assert publisher.post(f"{manage}/close", headers=headers).status_code == 200
+            assert publisher.post(f"{manage}/revoke", headers=headers).status_code == 200
+            assert recipient.get(f"{base}/{rotated['public_token']}").status_code == 404
             with Session(engine) as db:
-                for vid in (v1_id, v2_id):
-                    row = db.get(ProjectVersion, vid)
-                    assert trusted_canonical_version(row) is True
-
-            # Compare V1 -> V2
-            cmp12 = client_a.post(
-                f"/api/v1/projects/{proj_a['id']}/versions/compare",
-                json={"base_version_id": v1_id, "target_version_id": v2_id, "include_graph": True},
-            )
-            assert cmp12.status_code == 200
-            data12 = cmp12.json()
-            assert len(data12["graph"]["nodes"]) > 0
-            assert (data12["summary"]["clarified"] + data12["summary"]["modified"] + data12["summary"]["added"]) >= 1
-
-            # Verify seeded published ClarificationForm exists with the 4 verified open questions from the PDF
-            forms = client_a.get(f"/api/v1/clarification-form/projects/{proj_a['id']}").json()
-            assert len(forms) == 1
-            assert forms[0]["status"] == "published"
-            form_detail = client_a.get(f"/api/v1/clarification-form/manage/{forms[0]['id']}").json()
-            assert len(form_detail["questions"]) == 4
-
-            # Verify one-click generate-and-publish works directly from the PDF baseline chat without stale warnings
-            gen_pub = client_a.post(
-                f"/api/v1/clarification-form/projects/{proj_a['id']}/generate-and-publish",
-                json={
-                    "source_type": "analysis_run",
-                    "analysis_run_id": runs[0]["id"],
-                    "title": "Pulse Fresh Form",
-                },
-            )
-            assert gen_pub.status_code == 201, gen_pub.text
-            assert gen_pub.json()["status"] == "published"
-            assert len(gen_pub.json()["questions"]) == 4
+                assert db.scalar(select(User)) is None
+                assert db.scalar(select(Project)) is None
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
@@ -124,7 +70,11 @@ def test_demo_expiry_and_safe_cleanup_preserves_normal_and_active_users():
     engine = _setup_engine()
     try:
         with TestClient(app) as client_demo, TestClient(app) as client_real:
-            demo_user = client_demo.post("/auth/demo-login").json()["user"]
+            # A legacy demo identity from a previous release.
+            with Session(engine) as db:
+                legacy, _ = create_demo_identity(db, get_settings())
+                db.commit()
+                demo_user = {"id": legacy.id}
             real_user = client_real.post(
                 "/auth/signup", json={"email": "real@example.com", "password": "Password123!"}
             ).json()["user"]

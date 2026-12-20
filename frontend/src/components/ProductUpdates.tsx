@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, FileText, GitBranch, Link2, MapPin, MessageSquareText, Mic, Plus, Sparkles, TriangleAlert, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { authApi, isMockMode } from '../lib/api'
+import { authApi } from '../lib/api'
 import { activeRelease, featureDestination, readReleaseProgress, releaseStorageKey, writeReleaseProgress, type ProductFeature } from '../lib/productUpdates'
 import { Modal } from './Modal'
 import './product-updates.css'
@@ -10,7 +10,7 @@ import './product-updates.css'
 export function ProductUpdates({ triggerRef, autoOpen }: { triggerRef: RefObject<HTMLButtonElement | null>; autoOpen: boolean }) {
   const { state } = useAuth()
   if (state.kind === 'loading') return <button type="button" className="updates-entry" aria-label="What's New" disabled><Sparkles size={17} /><span>What's New</span></button>
-  const identity = state.kind === 'user' ? `user:${state.user.id}` : 'guest'
+  const identity = state.kind === 'user' ? `${state.user.is_demo ? 'demo' : 'user'}:${state.user.id}` : 'signedOut'
   return <ReleaseExperience key={identity} identity={identity} serverSeen={state.kind === 'user' ? state.user.last_seen_release : null} triggerRef={triggerRef} autoOpen={autoOpen} />
 }
 
@@ -28,7 +28,7 @@ function ReleaseExperience({ identity, serverSeen, triggerRef, autoOpen }: { ide
   const location = useLocation()
 
   const sync = useCallback(async () => {
-    if (!identity.startsWith('user:') || isMockMode || syncInFlight.current || !acknowledgedRef.current) return
+    if (!identity.startsWith('user:') || syncInFlight.current || !acknowledgedRef.current) return
     syncInFlight.current = true
     try { await authApi.acknowledgeRelease(release.id) } catch { /* Retry at the next mount, sign-in or online event. Local acknowledgement remains valid. */ }
     finally { syncInFlight.current = false }

@@ -1,4 +1,4 @@
-"""Offline authentication, session, rate-limit, isolation, and guest-migration tests."""
+"""Offline authentication, session, rate-limit, isolation, and workspace isolation tests."""
 
 from collections.abc import Iterator
 from datetime import timedelta
@@ -215,111 +215,12 @@ def test_cross_user_project_access_returns_404(auth_env) -> None:
         assert client_a.get(f"/api/v1/projects/{proj_b['id']}/chats/{chat_b['id']}").status_code == 404
 
 
-def test_guest_migration_replays_snapshot_and_is_idempotent(auth_env) -> None:
-    client, _, _ = auth_env
-    _signup(client, "migrator@example.com")
-
-    sample_analysis = json.loads(FIXTURE.read_text(encoding="utf-8-sig"))
-    snapshot = {
-        "version": 1,
-        "migration_token": "mig-token-abc-123",
-        "projects": [
-            {
-                "id": "local-proj-1",
-                "name": "Guest bakery",
-                "description": "Started locally",
-                "created_at": "2026-12-12T10:00:00Z",
-                "updated_at": "2026-12-12T10:05:00Z",
-            }
-        ],
-        "chats": {
-            "local-proj-1": [
-                {
-                    "id": "local-chat-1",
-                    "project_id": "local-proj-1",
-                    "title": "Initial email",
-                    "created_at": "2026-12-12T10:01:00Z",
-                    "updated_at": "2026-12-12T10:05:00Z",
-                }
-            ]
-        },
-        "analyses": {
-            "local-chat-1": [
-                {
-                    "id": "local-run-1",
-                    "chat_id": "local-chat-1",
-                    "source_message_id": "local-msg-1",
-                    "created_at": "2026-12-12T10:02:00Z",
-                    "response": sample_analysis,
-                }
-            ]
-        },
-        "briefs": {
-            "local-run-1": [
-                {
-                    "id": "local-brief-1",
-                    "analysis_run_id": "local-run-1",
-                    "version": 1,
-                    "content": sample_analysis["brief_markdown"],
-                    "created_at": "2026-12-12T10:02:00Z",
-                },
-                {
-                    "id": "local-brief-2",
-                    "analysis_run_id": "local-run-1",
-                    "version": 2,
-                    "content": sample_analysis["brief_markdown"] + "\nConfirmed palette.\n",
-                    "created_at": "2026-12-12T10:04:00Z",
-                },
-            ]
-        },
-        "knowledge": {},
-        "shared_context": {"local-proj-1": "Client prefers warm bakery tones."},
-    }
-
-    first = client.post("/auth/migrate-guest", json=snapshot)
-    assert first.status_code == 200, first.text
-    first_map = first.json()
-    server_proj = first_map["projects"]["local-proj-1"]
-    server_chat = first_map["chats"]["local-chat-1"]
-    server_run = first_map["analyses"]["local-run-1"]
-    assert server_proj != "local-proj-1"
-    assert len(first_map["briefs"]) == 2
-    assert first_map["knowledge"]["local-proj-1"] == server_proj
-
-    replay = client.post("/auth/migrate-guest", json=snapshot)
-    assert replay.status_code == 200
-    assert replay.json() == first_map
-    assert len(client.get("/api/v1/projects").json()) == 1
-
-    ctx = client.get(f"/api/v1/projects/{server_proj}/context").json()
-    assert ctx["shared_context"] == "Client prefers warm bakery tones."
-    versions = client.get(
-        f"/api/v1/projects/{server_proj}/chats/{server_chat}/analyses/{server_run}/brief-versions"
-    ).json()
-    assert [v["version"] for v in versions] == [2, 1]
-
-
-def test_guest_migration_preserves_standalone_chat(auth_env) -> None:
-    client, _, _ = auth_env
-    _signup(client, "standalone-migrator@example.com")
-    sample_analysis = json.loads(FIXTURE.read_text(encoding="utf-8-sig"))
-    snapshot = {
-        "version": 1,
-        "migration_token": "mig-standalone-123",
-        "projects": [],
-        "chats": {"standalone": [{"id": "local-chat", "project_id": None, "title": "Independent request"}]},
-        "analyses": {"local-chat": [{"id": "local-run", "chat_id": "local-chat", "response": sample_analysis}]},
-        "briefs": {},
-    }
-    response = client.post("/auth/migrate-guest", json=snapshot)
-    assert response.status_code == 200, response.text
-    ids = response.json()
-    assert ids["projects"] == {}
-    assert client.get("/api/v1/projects").json() == []
-    chats = client.get("/api/v1/chats").json()
-    assert len(chats) == 1 and chats[0]["project_id"] is None
-    assert chats[0]["id"] == ids["chats"]["local-chat"]
-    assert client.get(f"/api/v1/projects/standalone/chats/{chats[0]['id']}/analyses/{ids['analyses']['local-run']}").status_code == 200
+def test_retired_workspace_routes_are_unavailable(auth_env) -> None:
+    client, engine, _ = auth_env
+    assert client.post("/auth/demo-login").status_code == 404
+    assert client.post("/auth/migrate-guest", json={}).status_code == 404
+    with Session(engine) as session:
+        assert session.scalar(select(User)) is None
 
 
 def test_rate_limit_blocks_excessive_login_attempts(auth_env) -> None:

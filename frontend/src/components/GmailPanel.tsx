@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isMockMode } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
 import { useAnalysisLoading } from './analysisLoadingContext'
 import type { ClientInput } from '../types/api'
@@ -15,6 +15,8 @@ interface Props {
 
 export function GmailPanel({ projectId, chatId, runId, projectType, onImported }: Props) {
   const api = useApi()
+  const { state } = useAuth()
+  const demo = state.kind === 'user' && state.user.is_demo
   const analysisLoading = useAnalysisLoading()
   const [status, setStatus] = useState<GmailConnectionStatus | null>(null)
   const [available, setAvailable] = useState(true)
@@ -100,17 +102,17 @@ export function GmailPanel({ projectId, chatId, runId, projectType, onImported }
     try {
       const result = draftId ? await api.gmailUpdateDraft(draftId, preview) : await api.gmailCreateDraft(preview, key)
       setDraftId(result.draft_id)
-      setNotice(result.created ? 'Draft created in Gmail for review.' : 'Draft saved in Gmail for review.')
+      setNotice(demo ? 'Draft saved to the sample mailbox.' : result.created ? 'Draft created in Gmail for review.' : 'Draft saved in Gmail for review.')
     } catch (reason) { setError((reason as Error).message) }
     finally { setBusy('') }
   }
 
   return <section className="card tool-panel" aria-labelledby="gmail-heading">
-    <div className="tool-panel-head"><h3 id="gmail-heading">Gmail</h3>{status?.connected ? <span className="tool-panel-sub">{status.email}</span> : <span className="tool-panel-sub">Optional connector</span>}</div>
+    <div className="tool-panel-head"><h3 id="gmail-heading">Gmail</h3>{status?.connected ? <span className="tool-panel-sub">{demo ? 'Sample mailbox' : status.email}</span> : <span className="tool-panel-sub">Optional connector</span>}</div>
     {error && <p role="alert" className="message-banner error-banner">{error}</p>}
     {notice && <p role="status" className="message-banner success-banner">{notice}</p>}
-    {isMockMode ? <p className="phase-help">Gmail is available when the backend API is enabled.</p> : !available ? <p className="phase-help">Gmail is unavailable. Configure the optional connector on the backend to use it.</p> : !status ? <p role="status">Checking Gmail connection…</p> : !status.connected ? <button type="button" className="primary-button" disabled={!!busy} onClick={connect}>{busy === 'connect' ? 'Connecting…' : 'Connect Gmail'}</button> : <div className="gmail-workspace">
-      <div className="phase-actions"><span>Connected as {status.email}</span><button type="button" className="secondary-button" disabled={!!busy} onClick={disconnect}>Disconnect</button></div>
+    {!available ? <p className="phase-help">Gmail is unavailable. Configure the optional connector on the backend to use it.</p> : !status ? <p role="status">Checking Gmail connection…</p> : !status.connected ? <button type="button" className="primary-button" disabled={!!busy} onClick={connect}>{busy === 'connect' ? 'Connecting…' : 'Connect Gmail'}</button> : <div className="gmail-workspace">
+      <div className="phase-actions"><span>Connected as {demo ? 'Sample mailbox' : status.email}</span><button type="button" className="secondary-button" disabled={!!busy} onClick={disconnect}>Disconnect</button></div>
       <form className="gmail-search" onSubmit={(event) => { event.preventDefault(); void loadMessages() }}><label htmlFor="gmail-query">Search mail</label><div><input id="gmail-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Gmail search, or leave blank for recent mail" /><button type="submit" className="secondary-button" disabled={!!busy}>Search</button></div></form>
       {!page && <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void loadMessages('')}>Load recent mail</button>}
       {busy === 'list' && <p role="status">Loading messages…</p>}

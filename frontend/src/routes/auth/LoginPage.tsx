@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 
 export function LoginPage() {
-  const { login } = useAuth()
+  const { login, enterDemo } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const returnTo = (location.state as { from?: string } | null)?.from || '/app'
@@ -77,6 +77,7 @@ export function LoginPage() {
           </button>
         </form>
 
+        <button type="button" className="secondary-button" onClick={() => { enterDemo(); navigate("/", { replace: true }) }}>Open demo account</button>
         <p className="auth-footer">
           Don&apos;t have an account? <Link to="/signup">Sign up</Link>
         </p>
