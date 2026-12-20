@@ -238,7 +238,7 @@ async function runStatelessAnalysis(input: ClientInput, runId: string, projectCo
       throw err
     }
     return res
-  })
+  }, { showOnDelay: false })
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null
     throw new Error(body?.error?.message || `Analysis failed (${response.status})`)

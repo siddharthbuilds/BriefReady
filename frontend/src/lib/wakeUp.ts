@@ -215,16 +215,19 @@ export function isColdStartError(err: unknown): boolean {
 // Wraps an async backend operation. The overlay appears when the call is
 // slow to respond, and also when it fails with a cold-start error (then we
 // poll /api/v1/health and retry the call once service recovers).
-export async function withWakeUp<T>(op: () => Promise<T>): Promise<T> {
+export async function withWakeUp<T>(
+  op: () => Promise<T>,
+  { showOnDelay = true } = {},
+): Promise<T> {
   // If a cold-start recovery is already in flight, wait for it first.
   if (pollingHealth) {
     await waitForReady()
   }
 
   inflight += 1
-  const slowTimer = setTimeout(() => {
-    ensureOverlayVisible()
-  }, SLOW_RESPONSE_THRESHOLD_MS)
+  const slowTimer = showOnDelay
+    ? setTimeout(ensureOverlayVisible, SLOW_RESPONSE_THRESHOLD_MS)
+    : undefined
 
   try {
     const result = await op()

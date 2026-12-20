@@ -121,6 +121,11 @@ const chatPath = (projectId: string, chatId: string) => `/api/v1/projects/${proj
 export function createHttpApi(onUnauthorized?: () => void): BriefReadyApi {
   const request = <T>(routePath: string, init?: RequestInit) =>
     rawRequest<T>(routePath, init, onUnauthorized)
+  const submitAnalysis = <T>(routePath: string, body: unknown) =>
+    withWakeUp(() => doRawRequest<T>(routePath, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }, onUnauthorized), { showOnDelay: false })
 
   return {
     listProjects: () => request('/api/v1/projects'),
@@ -128,7 +133,7 @@ export function createHttpApi(onUnauthorized?: () => void): BriefReadyApi {
     renameProject: (projectId, name) => request(`/api/v1/projects/${projectId}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
     updateProject: (projectId, input) => request(`/api/v1/projects/${projectId}`, { method: 'PATCH', body: JSON.stringify(input) }),
     deleteProject: (projectId) => request(`/api/v1/projects/${projectId}`, { method: 'DELETE' }),
-    quickAnalysis: (body) => request('/api/v1/analyses/quick', { method: 'POST', body: JSON.stringify(body) }),
+    quickAnalysis: (body) => submitAnalysis('/api/v1/analyses/quick', body),
     getProjectContext: (projectId) => request(`/api/v1/projects/${projectId}/context`),
     saveProjectContext: (projectId, shared_context) => request(`/api/v1/projects/${projectId}/context`, { method: 'PUT', body: JSON.stringify({ shared_context }) }),
     getProjectKnowledge: (projectId) => request(`/api/v1/projects/${projectId}/knowledge`),
@@ -146,7 +151,7 @@ export function createHttpApi(onUnauthorized?: () => void): BriefReadyApi {
     renameChat: (projectId, chatId, title) => request(chatPath(projectId, chatId), { method: 'PATCH', body: JSON.stringify({ title }) }),
     deleteChat: (projectId, chatId) => request(chatPath(projectId, chatId), { method: 'DELETE' }),
     listAnalyses: (projectId, chatId) => request(`${chatPath(projectId, chatId)}/analyses`),
-    createAnalysis: (projectId, chatId, input) => request(`${chatPath(projectId, chatId)}/analyses`, { method: 'POST', body: JSON.stringify(input) }),
+    createAnalysis: (projectId, chatId, input) => submitAnalysis(`${chatPath(projectId, chatId)}/analyses`, input),
     getAnalysis: (projectId, chatId, runId) => request(`${chatPath(projectId, chatId)}/analyses/${runId}`),
     listBriefVersions: (projectId, chatId, runId) => request(`${chatPath(projectId, chatId)}/analyses/${runId}/brief-versions`),
     saveBriefVersion: (projectId, chatId, runId, content, baseVersion) => request(`${chatPath(projectId, chatId)}/analyses/${runId}/brief-versions`, { method: 'POST', body: JSON.stringify({ content, base_version: baseVersion }) }),
