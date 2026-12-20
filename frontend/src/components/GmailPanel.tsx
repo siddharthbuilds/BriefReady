@@ -75,8 +75,9 @@ export function GmailPanel({ projectId, chatId, runId, projectType, onImported }
 
   async function importSelection() {
     if (!selected || !chatId) return
-    setBusy('import'); setError(''); setNotice(''); analysisLoading.start()
+    setBusy('import'); setError(''); setNotice('')
     try {
+      await analysisLoading.start()
       const result = await api.gmailImport({ project_id: projectId, chat_id: chatId, source_type: sourceType, source_id: sourceType === 'message' ? selected.id : selected.thread_id, project_type: projectType })
       const path = `/app/p/${projectId}/c/${chatId}/r/${result.analysis.id}`
       analysisLoading.complete(path)

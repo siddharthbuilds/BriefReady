@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
 import { AnalysisLoadingContext } from './analysisLoadingContext'
+import { waitForAnalysisBackend } from '../lib/wakeUp'
 import './analysis-loading.css'
 
 type LoadingState = { id: number; target: string | null; ready: boolean; started: number; stage: string }
@@ -11,7 +12,10 @@ const minimumDuration = 3300
 export function AnalysisLoadingProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<LoadingState | null>(null)
   const nextId = useRef(0)
-  const start = useCallback(() => setState({ id: ++nextId.current, target: null, ready: false, started: performance.now(), stage: 'Analyzing request' }), [])
+  const start = useCallback(async () => {
+    await waitForAnalysisBackend()
+    setState({ id: ++nextId.current, target: null, ready: false, started: performance.now(), stage: 'Analyzing request' })
+  }, [])
   const stage = useCallback((stage: string) => setState((value) => value && { ...value, stage }), [])
   const complete = useCallback((target: string) => setState((value) => value && { ...value, target, stage: 'Analysis saved' }), [])
   const fail = useCallback(() => setState(null), [])

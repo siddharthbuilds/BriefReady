@@ -77,9 +77,9 @@ function clearPollers() {
   pollingHealth = false
 }
 
-async function healthCheck(): Promise<boolean> {
+async function healthCheck(timeoutMs = HEALTH_TIMEOUT_MS): Promise<boolean> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(`${WAKE_UP_BASE_URL}/api/v1/health`, {
       method: 'GET',
@@ -181,6 +181,12 @@ export function retryWakeUp() {
     if (state.visible && state.status === 'waking') setState({ status: 'slow' })
   }, SLOW_COPY_THRESHOLD_MS)
   startHealthPolling()
+}
+
+export async function waitForAnalysisBackend(): Promise<void> {
+  if (!pollingHealth && await healthCheck(SLOW_RESPONSE_THRESHOLD_MS)) return
+  startHealthPolling()
+  await waitForReady()
 }
 
 function waitForReady(): Promise<void> {

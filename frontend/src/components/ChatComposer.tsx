@@ -296,7 +296,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
         const available = await api.listProjects()
         if (!available.some((project) => project.id === selectedProject.id)) throw new Error('This project is no longer available. Choose another project or remove the selection.')
       }
-      analysisLoading.start()
+      await analysisLoading.start()
       const result = await api.quickAnalysis({
         project_id: scope.kind === 'project' && scope.projectId !== 'standalone' ? scope.projectId : null,
         chat_id: chatId ?? null,
